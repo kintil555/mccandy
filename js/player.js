@@ -146,7 +146,10 @@ function boxGeometry(size, uv, inflate) {
   const pos = [], nor = [], uvs = [], idx = [], fuv = [];
   FACES.forEach((f, fi) => {
     const [rx, ry, rw, rh] = rects[f.r];
-    const quad = [[rx, ry + rh], [rx + rw, ry + rh], [rx + rw, ry], [rx, ry]];
+    // bottom faces are V-flipped in the Minecraft skin layout (front edge at the bottom of the rect, like top)
+    const quad = f.r === 'bottom'
+      ? [[rx, ry], [rx + rw, ry], [rx + rw, ry + rh], [rx, ry + rh]]
+      : [[rx, ry + rh], [rx + rw, ry + rh], [rx + rw, ry], [rx, ry]];
     f.c.forEach((c, i) => {
       pos.push(c[0] * hx, c[1] * hy, c[2] * hz);
       nor.push(...f.n);
