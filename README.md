@@ -16,7 +16,7 @@ Browser-based Minecraft thumbnail renderer (three.js, no build step).
 
 ## Phase 2 (done: bloom, save/load preset JSON, closer default camera)
 ## .bbmodel import (done)
-Model tab > "Load .bbmodel…" or drop the file on the viewport. Geometry + textures only (cubes, meshes, box/per-face UV, double-sided); animations ignored.
+Model tab > "Add .bbmodel…" or drop the file on the viewport. Multiple models allowed; geometry + textures only (cubes, meshes, box/per-face UV, double-sided); animations ignored.
 
 ## Next
 Blockbench-style model editing/import, bloom, presets save/load, skin by username, more passes.

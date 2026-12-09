@@ -193,42 +193,15 @@ export class Player {
     this.parts = {};
     this.meshes = [];
     this.slim = false;
-    this.custom = false;
     this.build(false);
-  }
-
-  /** replace the Steve rig with a parsed .bbmodel (geometry + textures only, no parts / animation) */
-  setCustom(parsed) {
-    this.clear();
-    this.custom = true;
-    this.parts = {};
-    parsed.items.forEach(({ mesh, tex, double, id }) => {
-      const opts = { map: tex, double };
-      mesh.userData.litMat = this.matFactory(true, id, opts);
-      mesh.userData.idMat = this.idMatFactory(true, id, opts);
-      mesh.material = mesh.userData.litMat;
-      this.meshes.push(mesh);
-    });
-    this.root.add(parsed.root);
-    this.customObj = parsed;
-  }
-
-  clearCustom() { if (this.custom) this.build(this.slim); }
-
-  clear() {
-    this.meshes.forEach((m) => { m.geometry.dispose(); });
-    if (this.customObj) {
-      this.customObj.textures.forEach((t) => t.dispose());
-      this.customObj = null;
-    }
-    while (this.root.children.length) this.root.remove(this.root.children[0]);
-    this.meshes = [];
-    this.custom = false;
   }
 
   build(slim) {
     this.slim = slim;
-    this.clear();
+    // dispose old
+    this.meshes.forEach((m) => { m.geometry.dispose(); });
+    while (this.root.children.length) this.root.remove(this.root.children[0]);
+    this.meshes = [];
     const D = defs(slim);
     const order = ['body', 'head', 'armR', 'armL', 'legR', 'legL'];
     order.forEach((name) => {
@@ -253,7 +226,7 @@ export class Player {
     });
   }
 
-  setSlim(slim) { if (this.custom) { this.slim = slim; return; } if (slim !== this.slim) this.build(slim); }
+  setSlim(slim) { if (slim !== this.slim) this.build(slim); }
 
   /** pose: {head:[x,y,z]deg, ...}; xform: {rotX,rotY,rotZ,posY}; offs: {head:[x,y,z] local units, ...} (part move) */
   applyPose(pose, xform, offs = {}) {

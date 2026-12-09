@@ -106,6 +106,8 @@ export class Stage {
       vertexShader: ID_VERT, fragmentShader: ID_FRAG,
       side: o && o.double ? THREE.DoubleSide : THREE.FrontSide,
     });
+    this._litMat = litMat; this._idMat = idMat;
+    this.extras = [];
     this.player = new Player(litMat, idMat);
     this.scene.add(this.player.root);
 
@@ -249,15 +251,15 @@ export class Stage {
     this.syncProxy();
     if (!sel) this.tc.detach();
     else {
-      this.tc.attach(sel.kind === 'model' ? this.player.root : sel.kind === 'part' ? this.player.parts[sel.key] : this.proxy);
-      this.tc.setMode(sel.kind === 'model' || sel.kind === 'part' ? this.gizmoMode : 'translate');
+      this.tc.attach(sel.kind === 'extra' ? sel.obj : sel.kind === 'model' ? this.player.root : sel.kind === 'part' ? this.player.parts[sel.key] : this.proxy);
+      this.tc.setMode(['model', 'part', 'extra'].includes(sel.kind) ? this.gizmoMode : 'translate');
     }
     this.invalidate();
   }
 
   setGizmoMode(m) {
     this.gizmoMode = m;
-    if (this.sel && (this.sel.kind === 'model' || this.sel.kind === 'part')) this.tc.setMode(m);
+    if (this.sel && ['model', 'part', 'extra'].includes(this.sel.kind)) this.tc.setMode(m);
     this.invalidate();
   }
 
@@ -283,6 +285,7 @@ export class Stage {
       if (l) { l.x = f(o.position.x); l.y = f(o.position.y); l.z = f(o.position.z); }
     } else if (s.kind === 'cam') { S.cam.x = f(o.position.x); S.cam.y = f(o.position.y); S.cam.z = f(o.position.z); }
     else if (s.kind === 'target') { S.cam.tx = f(o.position.x); S.cam.ty = f(o.position.y); S.cam.tz = f(o.position.z); }
+    else if (s.kind === 'extra') { /* transform lives on the object */ }
     else if (s.kind === 'part') {
       const D = THREE.MathUtils.radToDeg;
       const pv = o.userData.pivot || [0, 0, 0];
@@ -313,7 +316,11 @@ export class Stage {
         if (h) hits.push({ d: h.distance - 0.5, sel: { kind } });
       });
     }
-    const ph = rc.intersectObject(this.player.root, true)[0];
+    this.extras.forEach((g) => {
+      const h = rc.intersectObject(g, true)[0];
+      if (h) hits.push({ d: h.distance, sel: { kind: 'extra', obj: g } });
+    });
+    const ph = this.player.root.visible ? rc.intersectObject(this.player.root, true)[0] : null;
     if (ph) {
       let key = null;
       for (let o = ph.object; o && !key; o = o.parent) key = Object.keys(this.player.parts).find((k) => this.player.parts[k] === o) || null;
@@ -326,14 +333,14 @@ export class Stage {
   /** selection outline: depth-only copy + back-face hull pushed outward (only the rim stays visible) */
   updateOutline() {
     const s = this.sel;
-    const want = s && (s.kind === 'model' || s.kind === 'part') ? s : null;
-    const key = want ? `${want.kind}:${want.key || ''}:${this.player.meshes[0].id}` : '';
+    const want = s && (s.kind === 'model' || s.kind === 'part' || s.kind === 'extra') ? s : null;
+    const key = want ? `${want.kind}:${want.key || ''}:${want.obj ? want.obj.id : this.player.meshes[0].id}` : '';
     if (key !== this._olKey) {
       this._olKey = key;
       if (this.outline) { this.ov.remove(this.outline); }
       this.outline = null;
       if (want) {
-        const src = want.kind === 'model' ? this.player.meshes : this.player.meshes.filter((m) => m.parent === this.player.parts[want.key]);
+        const src = want.kind === 'extra' ? want.obj.userData.meshes : want.kind === 'model' ? this.player.meshes : this.player.meshes.filter((m) => m.parent === this.player.parts[want.key]);
         this.outline = new THREE.Group();
         this._olSrc = src;
         this._olMeshes = [];
@@ -393,14 +400,40 @@ export class Stage {
     t.needsUpdate = true;
   }
 
-  /** load a Blockbench model (parsed by bbmodel.js); returns notes */
-  setBbmodel(parsed) {
-    this.player.setCustom(parsed);
+  /** add a parsed .bbmodel as an independent object (any number); returns it */
+  addBbmodel(parsed, name) {
+    const g = new THREE.Group();
+    g.userData.name = name;
+    g.userData.meshes = [];
+    parsed.items.forEach(({ mesh, tex, double, id }) => {
+      const o = { map: tex, double };
+      mesh.userData.litMat = this._litMat(true, id, o);
+      mesh.userData.idMat = this._idMat(true, id, o);
+      mesh.material = mesh.userData.litMat;
+      g.userData.meshes.push(mesh);
+    });
+    g.userData.textures = parsed.textures;
+    g.add(parsed.root);
+    const n = this.extras.length + 1;
+    g.position.x = (n % 2 ? 1 : -1) * 1.6 * Math.ceil(n / 2);
+    this.extras.push(g);
+    this.scene.add(g);
     this.invalidate();
-    return parsed.notes;
+    return { obj: g, notes: parsed.notes };
   }
 
-  clearBbmodel() { this.player.clearCustom(); this.invalidate(); }
+  removeExtra(g) {
+    const i = this.extras.indexOf(g);
+    if (i < 0) return;
+    if (this.sel && this.sel.obj === g) this.select(null);
+    this.extras.splice(i, 1);
+    this.scene.remove(g);
+    g.userData.meshes.forEach((m) => { m.geometry.dispose(); m.userData.litMat.dispose(); m.userData.idMat.dispose(); });
+    g.userData.textures.forEach((t) => t.dispose());
+    this.invalidate();
+  }
+
+  allMeshes() { return this.extras.reduce((a, g) => a.concat(g.userData.meshes), this.player.meshes.slice()); }
 
   setSkinImage(img) {
     const c = normaliseSkin(img);
@@ -504,6 +537,7 @@ export class Stage {
     const fc = new THREE.Color(S.shadow.color);
     this.floorU.uFloorColor.value.set(fc.r, fc.g, fc.b);
     this.floor.visible = S.shadow.floor || gridOn;
+    this.player.root.visible = !S.model.hidePlayer;
     this.player.setSlim(S.model.slim);
     this.player.applyPose(S.pose, S.model, S.offs);
 
@@ -606,12 +640,12 @@ export class Stage {
 
       // 2) part-id + depth pass (line highlights)
       if (S.line.on) {
-        this.player.meshes.forEach((m) => { m.material = m.userData.idMat; });
+        this.allMeshes().forEach((m) => { m.material = m.userData.idMat; });
         cam.layers.mask = 0b011;
         r.setRenderTarget(this.rtId);
         r.clear();
         r.render(scene, cam);
-        this.player.meshes.forEach((m) => { m.material = m.userData.litMat; });
+        this.allMeshes().forEach((m) => { m.material = m.userData.litMat; });
       }
 
       // 3) lit scene

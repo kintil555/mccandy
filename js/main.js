@@ -151,34 +151,53 @@ const page = (n) => $(`.page[data-page="${n}"]`);
   };
   file.addEventListener('change', () => { loadFile(file.files[0]); file.value = ''; });
   const bb = el('div', 'btns');
-  const bbUp = el('label', 'btn small', 'Load .bbmodel…');
+  const bbUp = el('label', 'btn small', 'Add .bbmodel…');
   bbUp.style.cursor = 'pointer';
   const bbFile = el('input');
-  bbFile.type = 'file'; bbFile.accept = '.bbmodel,application/json';
+  bbFile.type = 'file'; bbFile.accept = '.bbmodel,application/json'; bbFile.multiple = true;
   bbUp.append(bbFile);
-  const bbReset = el('button', 'btn small', 'Back to player');
-  bb.append(bbUp, bbReset);
+  bb.append(bbUp);
   sk.append(bb);
-  const bbNote = el('p', 'sub', 'Blockbench .bbmodel: geometry + textures (cubes, meshes, box/per-face UV). Animations are ignored.');
+  S.model.hidePlayer = !!S.model.hidePlayer;
+  check(sk, 'Hide player', S.model, 'hidePlayer');
+  const bbList = el('div');
+  sk.append(bbList);
+  const bbNote = el('p', 'sub', 'Blockbench .bbmodel: geometry + textures (cubes, meshes, box/per-face UV). Add as many as you like, click one in the viewport to move/rotate it. Animations are ignored.');
   sk.append(bbNote);
-  const loadBb = async (f) => {
-    if (!f) return;
-    try {
-      const notes = stage.setBbmodel(await loadBbmodelFile(f));
-      selectObj(null);
-      bbNote.textContent = `Loaded ${f.name}` + (notes.length ? ` (${notes.join('; ')})` : '');
-      refreshAll(); redraw();
-    } catch (e) { bbNote.textContent = `Error: ${e.message}`; }
+  const paintBb = () => {
+    bbList.replaceChildren();
+    stage.extras.forEach((g) => {
+      const row = el('div', 'btns');
+      const sel = el('button', 'btn small', g.userData.name);
+      sel.addEventListener('click', () => { selectObj({ kind: 'extra', obj: g }); syncTools(); });
+      const del = el('button', 'btn small', '✕');
+      del.title = 'Remove';
+      del.addEventListener('click', () => { stage.removeExtra(g); paintBb(); paintHandles(); redraw(); });
+      row.append(sel, del);
+      bbList.append(row);
+    });
   };
-  bbFile.addEventListener('change', () => { loadBb(bbFile.files[0]); bbFile.value = ''; });
-  bbReset.addEventListener('click', () => { stage.clearBbmodel(); selectObj(null); bbNote.textContent = 'Back to the player model.'; redraw(); });
+  const loadBb = async (files) => {
+    const msgs = [];
+    for (const f of files) {
+      if (!f) continue;
+      try {
+        const { obj, notes } = stage.addBbmodel(await loadBbmodelFile(f), f.name);
+        msgs.push(`${f.name}${notes.length ? ` (${notes.join('; ')})` : ''}`);
+        selectObj({ kind: 'extra', obj });
+      } catch (e) { msgs.push(`${f.name}: ${e.message}`); }
+    }
+    bbNote.textContent = msgs.join(' · ');
+    paintBb(); syncTools(); refreshAll(); redraw();
+  };
+  bbFile.addEventListener('change', () => { loadBb([...bbFile.files]); bbFile.value = ''; });
 
   reset.addEventListener('click', () => { S.model.slim = stage.setSkinImage(makeDefaultSkin()); refreshAll(); redraw(); });
 
   const st = $('#stage');
   ['dragenter', 'dragover'].forEach((ev) => st.addEventListener(ev, (e) => { e.preventDefault(); st.classList.add('drop'); }));
   ['dragleave', 'drop'].forEach((ev) => st.addEventListener(ev, (e) => { e.preventDefault(); st.classList.remove('drop'); }));
-  st.addEventListener('drop', (e) => { const f = e.dataTransfer.files[0]; if (f && /\.bbmodel$/i.test(f.name)) loadBb(f); else loadFile(f); });
+  st.addEventListener('drop', (e) => { const fs = [...e.dataTransfer.files], bbs = fs.filter((f) => /\.bbmodel$/i.test(f.name)); if (bbs.length) loadBb(bbs); else loadFile(fs[0]); });
 
   const po = section(p, 'Pose', true);
   const pb = el('div', 'btns');
