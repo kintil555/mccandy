@@ -80,7 +80,7 @@ const loadImage = (src) => new Promise((res) => {
 
 /**
  * @param {object} json parsed .bbmodel
- * @returns {Promise<{root:THREE.Group, items:{mesh:THREE.Mesh, tex:THREE.Texture|null, double:boolean, id:number}[], textures:THREE.Texture[], notes:string[]}>}
+ * @returns {Promise<{bones:{name:string,grp:THREE.Group}[], root:THREE.Group, items:{mesh:THREE.Mesh, tex:THREE.Texture|null, double:boolean, id:number}[], textures:THREE.Texture[], notes:string[]}>}
  */
 export async function parseBbmodel(json) {
   const notes = [];
@@ -133,6 +133,7 @@ export async function parseBbmodel(json) {
   const used = new Set();
   const root = new THREE.Group();
   const items = [];
+  const bones = [];
   let counter = 0;
 
   const setRot = (obj, r, negZ) => obj.rotation.set((r[0] || 0) * RAD, (r[1] || 0) * RAD, (negZ ? -1 : 1) * (r[2] || 0) * RAD, 'ZYX');
@@ -239,10 +240,10 @@ export async function parseBbmodel(json) {
     else if (!el.type || el.type === 'cube') { if (el.from && el.to) addCube(el, po, parent); }
   }
 
-  function build(node, po, parent) {
+  function build(node, po, parent, depth = 0) {
     if (typeof node === 'string') {
       if (byUuid.has(node)) addElement(byUuid.get(node), po, parent);
-      else if (groupDefs.has(node)) build({ uuid: node }, po, parent);
+      else if (groupDefs.has(node)) build({ uuid: node }, po, parent, depth);
       return;
     }
     if (!node || typeof node !== 'object') return;
@@ -253,7 +254,11 @@ export async function parseBbmodel(json) {
     grp.position.set(o[0] - po[0], o[1] - po[1], o[2] - po[2]);
     setRot(grp, g.rotation || [0, 0, 0], verLt(meta.format_version, 3, 2));
     parent.add(grp);
-    (g.children || []).forEach((c) => build(c, o, grp));
+    if (g.name) {
+      grp.userData.bone = true;
+      bones.push({ name: String(g.name), grp, depth, rest: [grp.rotation.x, grp.rotation.y, grp.rotation.z], restPos: grp.position.clone() });
+    }
+    (g.children || []).forEach((c) => build(c, o, grp, depth + (g.name ? 1 : 0)));
   }
 
   (json.outliner || []).forEach((n) => build(n, [0, 0, 0], root));
@@ -275,7 +280,7 @@ export async function parseBbmodel(json) {
   wrap.add(inner);
   wrap.updateMatrixWorld(true);
 
-  return { root: wrap, items, textures, notes };
+  return { root: wrap, items, textures, notes, bones };
 }
 
 export async function loadBbmodelFile(file) {

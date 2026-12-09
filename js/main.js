@@ -2,6 +2,7 @@ import { Stage, DEFAULT_CAM } from './stage.js';
 import { POSES, makeDefaultSkin } from './player.js';
 import { MAXL } from './shaders.js';
 import { loadBbmodelFile } from './bbmodel.js';
+import { DEFAULT_PRESET } from './default-preset.js';
 
 /* ---------------- state ---------------- */
 
@@ -65,7 +66,9 @@ const redraw = () => stage.invalidate();
 
 const regs = [];   // static controls
 let lregs = [];    // light-card controls (rebuilt)
-const refreshAll = () => { regs.forEach((f) => f()); lregs.forEach((f) => f()); };
+const objRegs = [];  // selected-object controls (rebuilt)
+let paintObjects = () => {};
+const refreshAll = () => { regs.forEach((f) => f()); lregs.forEach((f) => f()); objRegs.forEach((f) => f()); };
 
 function slider(parent, label, obj, key, min, max, step, list = regs, onInput) {
   const def = obj[key];
@@ -150,6 +153,7 @@ const page = (n) => $(`.page[data-page="${n}"]`);
     img.src = url;
   };
   file.addEventListener('change', () => { loadFile(file.files[0]); file.value = ''; });
+  const ob = section(p, 'Objects (.bbmodel)', true);
   const bb = el('div', 'btns');
   const bbUp = el('label', 'btn small', 'Add .bbmodel…');
   bbUp.style.cursor = 'pointer';
@@ -157,25 +161,62 @@ const page = (n) => $(`.page[data-page="${n}"]`);
   bbFile.type = 'file'; bbFile.accept = '.bbmodel,application/json'; bbFile.multiple = true;
   bbUp.append(bbFile);
   bb.append(bbUp);
-  sk.append(bb);
-  S.model.hidePlayer = !!S.model.hidePlayer;
-  check(sk, 'Hide player', S.model, 'hidePlayer');
-  const bbList = el('div');
-  sk.append(bbList);
-  const bbNote = el('p', 'sub', 'Blockbench .bbmodel: geometry + textures (cubes, meshes, box/per-face UV). Add as many as you like, click one in the viewport to move/rotate it. Animations are ignored.');
-  sk.append(bbNote);
-  const paintBb = () => {
-    bbList.replaceChildren();
+  ob.append(bb);
+  check(ob, 'Hide player', S.model, 'hidePlayer');
+  const bbList = el('div', 'objs');
+  const bbDetail = el('div', 'objdetail');
+  ob.append(bbList, bbDetail);
+  const bbNote = el('p', 'sub', 'Geometry + textures (cubes, meshes, box/per-face UV). Click a part in the viewport to pose that bone, Shift+click for the whole object. Animations are ignored.');
+  ob.append(bbNote);
+  const D2R = Math.PI / 180;
+  const rotProxy = (o, axis) => ({ get v() { return +(o.rotation[axis] / D2R).toFixed(1); }, set v(x) { o.rotation[axis] = x * D2R; } });
+  const sclProxy = (o) => ({ get v() { return +o.scale.x.toFixed(3); }, set v(x) { o.scale.setScalar(x); } });
+  const posProxy = (o, axis) => ({ get v() { return +o.position[axis].toFixed(3); }, set v(x) { o.position[axis] = x; } });
+  paintObjects = () => {
+    bbList.replaceChildren(); bbDetail.replaceChildren(); objRegs.length = 0;
+    const cur = stage.sel && stage.sel.obj;
     stage.extras.forEach((g) => {
-      const row = el('div', 'btns');
-      const sel = el('button', 'btn small', g.userData.name);
-      sel.addEventListener('click', () => { selectObj({ kind: 'extra', obj: g }); syncTools(); });
-      const del = el('button', 'btn small', '✕');
+      const row = el('div', 'objrow' + (g === cur ? ' on' : ''));
+      const nm = el('button', 'objname', g.userData.name);
+      nm.addEventListener('click', () => { selectObj({ kind: 'extra', obj: g }); syncTools(); });
+      const del = el('button', 'btn small ghost', '✕');
       del.title = 'Remove';
-      del.addEventListener('click', () => { stage.removeExtra(g); paintBb(); paintHandles(); redraw(); });
-      row.append(sel, del);
+      del.addEventListener('click', () => { stage.removeExtra(g); paintObjects(); paintHandles(); redraw(); });
+      row.append(nm, del);
       bbList.append(row);
     });
+    if (!cur) return;
+    const sel = stage.sel;
+    const tr = el('div', 'subsec');
+    tr.append(el('h4', null, 'Transform'));
+    ['x', 'y', 'z'].forEach((ax) => slider(tr, `Pos ${ax.toUpperCase()}`, posProxy(cur, ax), 'v', -8, 8, 0.01, objRegs));
+    slider(tr, 'Rotate Y', rotProxy(cur, 'y'), 'v', -180, 180, 1, objRegs);
+    slider(tr, 'Scale', sclProxy(cur), 'v', 0.05, 6, 0.01, objRegs);
+    bbDetail.append(tr);
+    const bones = cur.userData.bones;
+    if (!bones.length) return;
+    const bs = el('div', 'subsec');
+    bs.append(el('h4', null, 'Bones'));
+    const list = el('div', 'bones');
+    bones.forEach((b) => {
+      const bt = el('button', 'bone' + (sel.bone === b ? ' on' : ''), b.name);
+      bt.style.paddingLeft = `${8 + b.depth * 12}px`;
+      bt.addEventListener('click', () => { selectObj({ kind: 'ebone', obj: cur, bone: b }); syncTools(); });
+      list.append(bt);
+    });
+    bs.append(list);
+    if (sel.bone) {
+      const b = sel.bone;
+      bs.append(el('h4', null, `Bone: ${b.name}`));
+      ['x', 'y', 'z'].forEach((ax, i) => slider(bs, `Rot ${ax.toUpperCase()}`, rotProxy(b.grp, ax), 'v', -180, 180, 1, objRegs));
+      ['x', 'y', 'z'].forEach((ax) => slider(bs, `Move ${ax.toUpperCase()}`, posProxy(b.grp, ax), 'v', +(b.restPos[ax] - 16).toFixed(2), +(b.restPos[ax] + 16).toFixed(2), 0.05, objRegs));
+      const rb = el('button', 'btn small', 'Reset bone');
+      rb.addEventListener('click', () => { b.grp.rotation.set(...b.rest); b.grp.position.copy(b.restPos); refreshAll(); redraw(); });
+      const ra = el('button', 'btn small', 'Reset all bones');
+      ra.addEventListener('click', () => { bones.forEach((x) => { x.grp.rotation.set(...x.rest); x.grp.position.copy(x.restPos); }); refreshAll(); redraw(); });
+      const bw = el('div', 'btns'); bw.append(rb, ra); bs.append(bw);
+    }
+    bbDetail.append(bs);
   };
   const loadBb = async (files) => {
     const msgs = [];
@@ -188,7 +229,7 @@ const page = (n) => $(`.page[data-page="${n}"]`);
       } catch (e) { msgs.push(`${f.name}: ${e.message}`); }
     }
     bbNote.textContent = msgs.join(' · ');
-    paintBb(); syncTools(); refreshAll(); redraw();
+    paintObjects(); syncTools(); refreshAll(); redraw();
   };
   bbFile.addEventListener('change', () => { loadBb([...bbFile.files]); bbFile.value = ''; });
 
@@ -482,24 +523,24 @@ $('#savePreset').addEventListener('click', () => {
 });
 const presetFile = $('#presetFile');
 $('#loadPreset').addEventListener('click', () => presetFile.click());
+function applyPreset(d) {
+  ['view', 'model', 'cam', 'ambient', 'shadow', 'line', 'cc', 'bloom'].forEach((k) => { if (d[k]) Object.assign(S[k], d[k]); });
+  ['wrap', 'glowPower', 'rimPower', 'viewDep', 'glowBg'].forEach((k) => { if (typeof d[k] === 'number') S[k] = d[k]; });
+  if (d.pose) Object.keys(S.pose).forEach((k) => { if (d.pose[k]) d.pose[k].forEach((v, i) => { S.pose[k][i] = v; }); });
+  Object.keys(S.offs).forEach((k) => { const o = d.offs && d.offs[k]; S.offs[k].forEach((_, i) => { S.offs[k][i] = o && typeof o[i] === 'number' ? o[i] : 0; }); });
+  if (Array.isArray(d.lights)) {
+    S.lights = d.lights.slice(0, MAXL).map((l) => newLight(l.type in { point: 1, spot: 1, dir: 1 } ? l.type : 'point', l));
+    lid = Math.max(lid, ...S.lights.map((l) => l.id));
+    selId = null; renderLights();
+  }
+  $('#aspect').value = S.view.aspect;
+  stage.setMode(S.view.mode); syncTools();
+  refreshAll(); fit(); redraw();
+}
 presetFile.addEventListener('change', async () => {
   const f = presetFile.files[0]; presetFile.value = '';
   if (!f) return;
-  try {
-    const d = JSON.parse(await f.text());
-    ['view', 'model', 'cam', 'ambient', 'shadow', 'line', 'cc', 'bloom'].forEach((k) => { if (d[k]) Object.assign(S[k], d[k]); });
-    ['wrap', 'glowPower', 'rimPower', 'viewDep', 'glowBg'].forEach((k) => { if (typeof d[k] === 'number') S[k] = d[k]; });
-    if (d.pose) Object.keys(S.pose).forEach((k) => { if (d.pose[k]) d.pose[k].forEach((v, i) => { S.pose[k][i] = v; }); });
-    Object.keys(S.offs).forEach((k) => { const o = d.offs && d.offs[k]; S.offs[k].forEach((_, i) => { S.offs[k][i] = o && typeof o[i] === 'number' ? o[i] : 0; }); });
-    if (Array.isArray(d.lights)) {
-      S.lights = d.lights.slice(0, MAXL).map((l) => newLight(l.type in { point: 1, spot: 1, dir: 1 } ? l.type : 'point', l));
-      lid = Math.max(lid, ...S.lights.map((l) => l.id));
-      selId = null; renderLights();
-    }
-    $('#aspect').value = S.view.aspect;
-    stage.setMode(S.view.mode); syncTools();
-    refreshAll(); fit(); redraw();
-  } catch (e) { alert('Invalid preset file'); }
+  try { applyPreset(JSON.parse(await f.text())); } catch (e) { alert('Invalid preset file'); }
 });
 
 const expBtn = $('#export');
@@ -560,6 +601,7 @@ const selectObj = (sel) => {
   if (sel && sel.kind === 'light') { selId = sel.id; } else { selId = null; }
   lightList.querySelectorAll('.light').forEach((d) => d.classList.toggle('sel', +d.dataset.id === selId));
   paintHandles();
+  paintObjects();
 };
 let down = null;
 canvas.addEventListener('pointerdown', (e) => {
@@ -592,3 +634,5 @@ syncTools();
 renderLights();
 refreshAll();
 fit();
+applyPreset(DEFAULT_PRESET);
+

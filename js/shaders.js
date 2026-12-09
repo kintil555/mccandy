@@ -147,7 +147,8 @@ void main() {
     vec3 Hh = normalize(L + N * 0.35);
     float trans = pow(clamp(dot(V, -Hh), 0.0, 1.0), uRimPower * 0.5 + 0.5);
     float edge = mix(1.0, fres, uViewDep);
-    col += satA * hue * min(lmax, 1.5) * att * mix(att, 1.0, 0.25) * trans * edge * uLFx[i].y * 0.4;
+    float back = smoothstep(0.05, -0.3, raw);   // only light that is really behind the surface can bleed through
+    col += satA * hue * min(lmax, 1.5) * att * lit * mix(att, 1.0, 0.25) * trans * back * edge * uLFx[i].y * 0.4;
   }
   gl_FragColor = vec4(col, 1.0);
 }`;
@@ -233,6 +234,7 @@ uniform float uExposure, uContrast, uSat, uVib, uHue, uTemp, uTintC, uGamma, uVi
 uniform int uGN;
 uniform vec4 uGl[MAXL];
 uniform vec3 uGC[MAXL];
+uniform float uGD[MAXL];   // camera distance of each glow light
 uniform float uGPow, uGBg;
 varying vec2 vUv;
 
@@ -320,9 +322,12 @@ void main() {
     if (i >= uGN) break;
     float g = airbrush(i, vUv);
     if (g <= 0.0) continue;
+    vec4 idp = texture2D(uId, vUv);
+    float gOcc = 1.0;
+    if (idp.r > 0.5) gOcc = smoothstep(-0.05, 0.25, idp.a - uGD[i]);   // surface in front of the light hides its halo
     float m = max(c.r, max(c.g, c.b));
     vec3 tint = uGC[i] * mix(vec3(1.0), c / max(m, 0.08), 0.55);
-    gKeep *= 1.0 - clamp(tint * g * (0.35 + 0.65 * sqrt(m)) * 0.7, 0.0, 0.95);
+    gKeep *= 1.0 - clamp(tint * g * gOcc * (0.35 + 0.65 * sqrt(m)) * 0.7, 0.0, 0.95);
     bKeep *= 1.0 - clamp(uGC[i] * g * uGBg * 0.6, 0.0, 0.95);
     float k = clamp(g * uGBg * 0.6, 0.0, 0.95);
     pGl = pGl * (1.0 - k) + uGC[i] * k;

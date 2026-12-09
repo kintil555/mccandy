@@ -160,6 +160,7 @@ export class Stage {
       uGN: { value: 0 }, uGPow: { value: 2 }, uGBg: { value: 0.6 },
       uGl: { value: arr(MAXL, () => new THREE.Vector4()) },
       uGC: { value: arr(MAXL, () => new THREE.Vector3(1, 1, 1)) },
+      uGD: { value: new Array(MAXL).fill(0) },
     };
     this.finalScene = new THREE.Scene();
     const quad = new THREE.Mesh(
@@ -251,7 +252,7 @@ export class Stage {
     this.syncProxy();
     if (!sel) this.tc.detach();
     else {
-      this.tc.attach(sel.kind === 'extra' ? sel.obj : sel.kind === 'model' ? this.player.root : sel.kind === 'part' ? this.player.parts[sel.key] : this.proxy);
+      this.tc.attach(sel.kind === 'ebone' ? sel.bone.grp : sel.kind === 'extra' ? sel.obj : sel.kind === 'model' ? this.player.root : sel.kind === 'part' ? this.player.parts[sel.key] : this.proxy);
       this.applyGizmoMode();
     }
     this.invalidate();
@@ -260,8 +261,8 @@ export class Stage {
   /** scale only applies to added .bbmodel objects; other selections fall back to move */
   applyGizmoMode() {
     const k = this.sel && this.sel.kind;
-    if (!['model', 'part', 'extra'].includes(k)) { this.tc.setMode('translate'); return; }
-    this.tc.setMode(this.gizmoMode === 'scale' && k !== 'extra' ? 'translate' : this.gizmoMode);
+    if (!['model', 'part', 'extra', 'ebone'].includes(k)) { this.tc.setMode('translate'); return; }
+    this.tc.setMode(this.gizmoMode === 'scale' && !(k === 'extra' || k === 'ebone') ? 'translate' : this.gizmoMode);
   }
 
   setGizmoMode(m) {
@@ -292,7 +293,7 @@ export class Stage {
       if (l) { l.x = f(o.position.x); l.y = f(o.position.y); l.z = f(o.position.z); }
     } else if (s.kind === 'cam') { S.cam.x = f(o.position.x); S.cam.y = f(o.position.y); S.cam.z = f(o.position.z); }
     else if (s.kind === 'target') { S.cam.tx = f(o.position.x); S.cam.ty = f(o.position.y); S.cam.tz = f(o.position.z); }
-    else if (s.kind === 'extra') { /* transform lives on the object */ }
+    else if (s.kind === 'extra' || s.kind === 'ebone') { /* transform lives on the object */ }
     else if (s.kind === 'part') {
       const D = THREE.MathUtils.radToDeg;
       const pv = o.userData.pivot || [0, 0, 0];
@@ -325,7 +326,9 @@ export class Stage {
     }
     this.extras.forEach((g) => {
       const h = rc.intersectObject(g, true)[0];
-      if (h) hits.push({ d: h.distance, sel: { kind: 'extra', obj: g } });
+      if (!h) return;
+      const bone = whole ? null : this.boneOf(g, h.object);
+      hits.push({ d: h.distance, sel: bone ? { kind: 'ebone', obj: g, bone } : { kind: 'extra', obj: g } });
     });
     const ph = this.player.root.visible ? rc.intersectObject(this.player.root, true)[0] : null;
     if (ph) {
@@ -340,14 +343,14 @@ export class Stage {
   /** selection outline: depth-only copy + back-face hull pushed outward (only the rim stays visible) */
   updateOutline() {
     const s = this.sel;
-    const want = s && (s.kind === 'model' || s.kind === 'part' || s.kind === 'extra') ? s : null;
-    const key = want ? `${want.kind}:${want.key || ''}:${want.obj ? want.obj.id : this.player.meshes[0].id}` : '';
+    const want = s && ['model', 'part', 'extra', 'ebone'].includes(s.kind) ? s : null;
+    const key = want ? `${want.kind}:${want.key || ''}:${want.bone ? want.bone.grp.id : want.obj ? want.obj.id : this.player.meshes[0].id}` : '';
     if (key !== this._olKey) {
       this._olKey = key;
       if (this.outline) { this.ov.remove(this.outline); }
       this.outline = null;
       if (want) {
-        const src = want.kind === 'extra' ? want.obj.userData.meshes : want.kind === 'model' ? this.player.meshes : this.player.meshes.filter((m) => m.parent === this.player.parts[want.key]);
+        const src = want.kind === 'ebone' ? want.obj.userData.meshes.filter((m) => { for (let n = m.parent; n; n = n.parent) if (n === want.bone.grp) return true; return false; }) : want.kind === 'extra' ? want.obj.userData.meshes : want.kind === 'model' ? this.player.meshes : this.player.meshes.filter((m) => m.parent === this.player.parts[want.key]);
         this.outline = new THREE.Group();
         this._olSrc = src;
         this._olMeshes = [];
@@ -420,6 +423,7 @@ export class Stage {
       g.userData.meshes.push(mesh);
     });
     g.userData.textures = parsed.textures;
+    g.userData.bones = parsed.bones || [];
     g.add(parsed.root);
     const n = this.extras.length + 1;
     g.position.x = (n % 2 ? 1 : -1) * 1.6 * Math.ceil(n / 2);
@@ -438,6 +442,15 @@ export class Stage {
     g.userData.meshes.forEach((m) => { m.geometry.dispose(); m.userData.litMat.dispose(); m.userData.idMat.dispose(); });
     g.userData.textures.forEach((t) => t.dispose());
     this.invalidate();
+  }
+
+  /** nearest named bone group above a hit object */
+  boneOf(g, o) {
+    for (let n = o; n && n !== g; n = n.parent) {
+      const b = g.userData.bones.find((x) => x.grp === n);
+      if (b) return b;
+    }
+    return null;
   }
 
   allMeshes() { return this.extras.reduce((a, g) => a.concat(g.userData.meshes), this.player.meshes.slice()); }
@@ -606,6 +619,7 @@ export class Stage {
         const w = l.distance > 0 ? Math.pow(Math.max(0, 1 - Math.pow(dm / l.distance, 4)), 2) : 1;
         FU.uGl.value[gn].set(p.x * 0.5 + 0.5, p.y * 0.5 + 0.5, (l.glowRadius * 0.6) / (th * dT), l.glow * w * Math.min(l.intensity / 1.5, 1.5));
         const hv = srgb(l.color);
+        FU.uGD.value[gn] = cam.position.distanceTo(new THREE.Vector3(l.x, l.y, l.z));
         FU.uGC.value[gn].copy(hv).divideScalar(Math.max(hv.x, hv.y, hv.z, 0.001));
         gn++;
       });
