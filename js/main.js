@@ -21,7 +21,7 @@ const S = {
   rimPower: 3,
   viewDep: 0.6,
   glowBg: 0.6,
-  shadow: { opacity: 0.7, gradient: 0.5, fade: 2.5, floor: true, floorOpacity: 0.55, color: '#05050d' },
+  shadow: { opacity: 0.7, gradient: 0.85, fade: 0.35, soft: 0.5, floor: true, floorOpacity: 0.55, color: '#05050d' },
   lights: [],
   line: { on: true, width: 3, opacity: 0.85, color: '#ffffff', tint: 0.35, auto: true, angle: 135, inner: true },
   bloom: { strength: 0.2, threshold: 1.0, radius: 6 },
@@ -474,11 +474,12 @@ stage.onFrame = (ls) => { lastScreen = ls; paintHandles(); };
   const sh = section(p, 'Shadow', true);
   slider(sh, 'Opacity', S.shadow, 'opacity', 0, 1, 0.01);
   slider(sh, 'Gradient', S.shadow, 'gradient', 0, 1, 0.01);
-  slider(sh, 'Fade distance', S.shadow, 'fade', 0.1, 8, 0.05);
+  slider(sh, 'Fade distance', S.shadow, 'fade', 0.02, 8, 0.01);
+  slider(sh, 'Edge softness', S.shadow, 'soft', 0, 3, 0.01);
   check(sh, 'Floor shadow', S.shadow, 'floor');
   slider(sh, 'Floor opacity', S.shadow, 'floorOpacity', 0, 1, 0.01);
   colorPick(sh, 'Floor color', S.shadow, 'color');
-  sh.append(el('p', 'sub', 'Always hard-edged. Gradient fades the shadow with distance from the object casting it. Pick the shadow caster in the Lights tab.'));
+  sh.append(el('p', 'sub', 'Gradient fades the shadow with distance from whatever casts it (smaller Fade distance = shorter, stronger fade). Edge softness blurs the edge more the farther it is from the caster. Pick the shadow caster in the Lights tab.'));
 })();
 
 /* ---------------- COLOR page ---------------- */

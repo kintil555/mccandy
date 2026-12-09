@@ -92,6 +92,7 @@ export class Stage {
       uShadowOn: { value: 0 },
       uShadowGrad: { value: 0 },
       uShadowFade: { value: 2 },
+      uShadowSoft: { value: 0 },
     };
 
     this.whiteTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
@@ -537,6 +538,7 @@ export class Stage {
     U.uShadowOpacity.value = S.shadow.opacity;
     U.uShadowGrad.value = S.shadow.gradient;
     U.uShadowFade.value = S.shadow.fade;
+    U.uShadowSoft.value = S.shadow.soft || 0;
     U.uCount.value = L.length;
     U.uShadowIdx.value = L.findIndex((l) => l.shadow);
 

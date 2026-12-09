@@ -103,8 +103,9 @@ export const DEFAULT_PRESET = {
   "glowBg": 0.6,
   "shadow": {
     "opacity": 0.83,
-    "gradient": 0.65,
-    "fade": 2.5,
+    "gradient": 0.85,
+    "fade": 0.35,
+    "soft": 0.5,
     "floor": true,
     "floorOpacity": 0.55,
     "color": "#05050d"

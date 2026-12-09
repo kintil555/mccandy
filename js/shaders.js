@@ -25,13 +25,14 @@ uniform float uShadowFar;
 uniform float uShadowOn;
 uniform float uShadowGrad;
 uniform float uShadowFade;
+uniform float uShadowSoft;
 
 float linDepth(float d) {
   float z = d * 2.0 - 1.0;
   return 2.0 * uShadowNear * uShadowFar / (uShadowFar + uShadowNear - z * (uShadowFar - uShadowNear));
 }
 
-// 1 = fully shadowed, hard edge, optional fade with distance from occluder
+// 1 = fully shadowed. Optional soft edge (contact-hardening PCF) and a smooth gradient fade with distance from the occluder
 float shadowAmount(vec3 wp, vec3 n, float ndl) {
   if (uShadowOn < 0.5) return 0.0;
   vec4 c = uShadowMat * vec4(wp + n * 0.012, 1.0);
@@ -39,12 +40,28 @@ float shadowAmount(vec3 wp, vec3 n, float ndl) {
   vec3 ndc = c.xyz / c.w;
   vec2 suv = ndc.xy * 0.5 + 0.5;
   if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0 || ndc.z > 1.0) return 0.0;
-  float occ = linDepth(texture2D(uShadowMap, suv).x);
-  float diff = c.w - occ;
   float bias = 0.03 + 0.03 * (1.0 - clamp(ndl, 0.0, 1.0));
-  if (diff <= bias) return 0.0;
-  float fade = 1.0 - uShadowGrad * clamp((diff - bias) / max(uShadowFade, 0.001), 0.0, 1.0);
-  return fade;
+  float occ0 = linDepth(texture2D(uShadowMap, suv).x);
+  float diff0 = c.w - occ0;
+  float rad = uShadowSoft * 0.014 * clamp((max(diff0, 0.0) - bias) * 2.5 + 0.2, 0.2, 1.0);
+  float rot = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2832;   // per-pixel rotation hides the tap pattern
+  float hits = 0.0, dsum = 0.0, cnt = 1.0;
+  if (diff0 > bias) { hits = 1.0; dsum = diff0; }
+  if (rad > 1e-5) {
+    for (int i = 0; i < 12; i++) {
+      float fi = float(i);
+      float a = fi * 2.39996 + rot;
+      vec2 o = vec2(cos(a), sin(a)) * sqrt((fi + 0.5) / 12.0) * rad;
+      float d = c.w - linDepth(texture2D(uShadowMap, suv + o).x);
+      cnt += 1.0;
+      if (d > bias) { hits += 1.0; dsum += d; }
+    }
+  }
+  if (hits < 0.5) return 0.0;
+  float avg = dsum / hits;
+  float t = clamp((avg - bias) / max(uShadowFade, 0.001), 0.0, 1.0);
+  float fade = 1.0 - uShadowGrad * (t * t * (3.0 - 2.0 * t));
+  return (hits / cnt) * fade;
 }
 `;
 
