@@ -242,6 +242,7 @@ export class Player {
     });
     this.root.rotation.set(r(xform.rotX), r(xform.rotY), r(xform.rotZ), 'YXZ');
     this.root.position.set(xform.posX || 0, xform.posY, xform.posZ || 0);
+    this.root.scale.setScalar(xform.scale > 0 ? xform.scale : 1);
   }
 }
 

@@ -262,7 +262,7 @@ export class Stage {
   applyGizmoMode() {
     const k = this.sel && this.sel.kind;
     if (!['model', 'part', 'extra', 'ebone'].includes(k)) { this.tc.setMode('translate'); return; }
-    this.tc.setMode(this.gizmoMode === 'scale' && !(k === 'extra' || k === 'ebone') ? 'translate' : this.gizmoMode);
+    this.tc.setMode(this.gizmoMode === 'scale' && !(k === 'extra' || k === 'ebone' || k === 'model') ? 'translate' : this.gizmoMode);
   }
 
   setGizmoMode(m) {
@@ -302,6 +302,7 @@ export class Stage {
     } else {
       const D = THREE.MathUtils.radToDeg, m = S.model;
       m.posX = f(o.position.x); m.posY = f(o.position.y); m.posZ = f(o.position.z);
+      if (this.tc.mode === 'scale') m.scale = Math.max(0.05, f(o.scale.x));
       m.rotX = f(wrap180(D(o.rotation.x))); m.rotY = f(wrap180(D(o.rotation.y))); m.rotZ = f(wrap180(D(o.rotation.z)));
     }
     this.invalidate();
@@ -712,7 +713,7 @@ export class Stage {
   }
 
   /** @param {boolean} transparent force an alpha-channel background for this export only (preview bg setting untouched) */
-  async exportPNG(W, H, transparent = false) {
+  async exportPNG(W, H, transparent = false, mime = 'image/png') {
     const max = this.renderer.capabilities.maxTextureSize;
     W = Math.min(W, max); H = Math.min(H, max);
     const prev = { ...this.size };
@@ -722,7 +723,7 @@ export class Stage {
       this.setSize(W, H);
       this.dirty = false;
       this.render();
-      return await new Promise((res) => this.canvas.toBlob(res, 'image/png'));
+      return await new Promise((res) => this.canvas.toBlob(res, mime, 0.95));
     } finally {
       this._exp = false;
       this._expTrans = false;

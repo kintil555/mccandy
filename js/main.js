@@ -12,7 +12,7 @@ const NEUTRAL_CC = { tone: true, exposure: 0, contrast: 1, saturation: 1, vibran
 const S = {
   view: { fov: 45, roll: 0, aspect: '16:9', bgMode: 'gradient', bg1: '#1a1230', bg2: '#4b1a5e', bgAngle: 60, mode: 'camera', grid: true },
   cam: { ...DEFAULT_CAM },
-  model: { slim: false, rotX: 0, rotY: -20, rotZ: 0, posX: 0, posY: 0, posZ: 0 },
+  model: { scale: 1, slim: false, rotX: 0, rotY: -20, rotZ: 0, posX: 0, posY: 0, posZ: 0 },
   pose: JSON.parse(JSON.stringify(POSES.Hero)),
   offs: { head: [0, 0, 0], body: [0, 0, 0], armR: [0, 0, 0], armL: [0, 0, 0], legR: [0, 0, 0], legL: [0, 0, 0] },
   ambient: { color: '#4d3fb0', intensity: 0.3 },
@@ -63,6 +63,18 @@ const el = (tag, cls, text) => {
 };
 const decimals = (step) => (String(step).split('.')[1] || '').length;
 const redraw = () => stage.invalidate();
+const svg = (d) => `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICON = {
+  camera: svg('<path d="M4 8h3l1.5-2h7L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.2"/>'),
+  free: svg('<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><path d="M5.6 5.6l2 2M16.4 16.4l2 2M18.4 5.6l-2 2M7.6 16.4l-2 2" opacity=".5"/>'),
+  align: svg('<circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>'),
+  translate: svg('<path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>'),
+  rotate: svg('<path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v5h-5"/>'),
+  scale: svg('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><rect x="9" y="9" width="6" height="6" rx="1"/>'),
+  grid: svg('<rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M3.5 9.2h17M3.5 14.8h17M9.2 3.5v17M14.8 3.5v17"/>'),
+  x: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
+  plus: svg('<path d="M12 5v14M5 12h14"/>'),
+};
 
 const regs = [];   // static controls
 let lregs = [];    // light-card controls (rebuilt)
@@ -78,8 +90,12 @@ function slider(parent, label, obj, key, min, max, step, list = regs, onInput) {
   const inp = el('input');
   inp.type = 'range'; inp.min = min; inp.max = max; inp.step = step; inp.value = obj[key];
   inp.setAttribute('aria-label', label);
-  const out = el('output');
-  const upd = () => { inp.value = obj[key]; out.textContent = (+obj[key]).toFixed(decimals(step)); };
+  const out = el('input', 'num');
+  out.type = 'number'; out.step = step; out.setAttribute('aria-label', `${label} value`);
+  const upd = () => { inp.value = obj[key]; if (document.activeElement !== out) out.value = (+obj[key]).toFixed(decimals(step)); };
+  out.addEventListener('input', () => { const v = parseFloat(out.value); if (Number.isFinite(v)) { obj[key] = v; inp.value = v; if (onInput) onInput(); redraw(); } });
+  out.addEventListener('change', () => { upd(); });
+  out.addEventListener('blur', () => { upd(); });
   inp.addEventListener('input', () => { obj[key] = +inp.value; upd(); if (onInput) onInput(); redraw(); });
   lb.addEventListener('dblclick', () => { obj[key] = def; upd(); if (onInput) onInput(); redraw(); });
   row.append(lb, inp, out);
@@ -179,8 +195,8 @@ const page = (n) => $(`.page[data-page="${n}"]`);
       const row = el('div', 'objrow' + (g === cur ? ' on' : ''));
       const nm = el('button', 'objname', g.userData.name);
       nm.addEventListener('click', () => { selectObj({ kind: 'extra', obj: g }); syncTools(); });
-      const del = el('button', 'btn small ghost', '✕');
-      del.title = 'Remove';
+      const del = el('button', 'btn small ghost icon');
+      del.innerHTML = ICON.x; del.title = 'Remove'; del.setAttribute('aria-label', 'Remove');
       del.addEventListener('click', () => { stage.removeExtra(g); paintObjects(); paintHandles(); redraw(); });
       row.append(nm, del);
       bbList.append(row);
@@ -264,6 +280,7 @@ const page = (n) => $(`.page[data-page="${n}"]`);
   });
 
   const tr = section(p, 'Transform');
+  slider(tr, 'Scale', S.model, 'scale', 0.1, 4, 0.01);
   slider(tr, 'Turn', S.model, 'rotY', -180, 180, 1);
   slider(tr, 'Tilt', S.model, 'rotX', -90, 90, 1);
   slider(tr, 'Lean', S.model, 'rotZ', -90, 90, 1);
@@ -274,6 +291,9 @@ const page = (n) => $(`.page[data-page="${n}"]`);
   const cm = section(p, 'Camera');
   slider(cm, 'Field of view', S.view, 'fov', 10, 90, 1);
   slider(cm, 'Dutch roll', S.view, 'roll', -45, 45, 0.5);
+  const cp = section(p, 'Camera position');
+  [['x', 'Cam X'], ['y', 'Cam Y'], ['z', 'Cam Z'], ['tx', 'Aim X'], ['ty', 'Aim Y'], ['tz', 'Aim Z']].forEach(([k, l]) => slider(cp, l, S.cam, k, -12, 12, 0.01));
+  cp.append(el('p', 'sub', 'Render camera position and the point it looks at. Same values the viewport gizmo edits in Free view.'));
   const rv = el('button', 'btn small', 'Reset view');
   rv.addEventListener('click', () => { stage.resetCamera(); refreshAll(); redraw(); });
   cm.append(rv);
@@ -510,7 +530,12 @@ function fit() {
   stage.setSize(Math.floor(w) * dpr, Math.floor(h) * dpr);
 }
 new ResizeObserver(fit).observe(stageEl);
-$('#aspect').addEventListener('change', (e) => { S.view.aspect = e.target.value; fit(); });
+$('#aspect').addEventListener('change', (e) => {
+  const v = e.target.value.trim().replace(/[x/]/i, ':');
+  if (/^\d+(\.\d+)?:\d+(\.\d+)?$/.test(v) && v.split(':').every((n) => +n > 0)) S.view.aspect = v;
+  e.target.value = S.view.aspect;
+  fit();
+});
 window.addEventListener('resize', fit);
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -549,12 +574,14 @@ expBtn.addEventListener('click', async () => {
   const old = expBtn.textContent;
   expBtn.textContent = 'Rendering…';
   try {
-    const w = +$('#expw').value;
+    const w = Math.min(8192, Math.max(64, Math.round(+$('#expw').value) || 1920));
     const h = Math.round(w / aspectOf());
-    const blob = await stage.exportPNG(w, h, $('#exptrans').checked);
+    const fmt = $('#expfmt').value, ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[fmt];
+    const trans = $('#exptrans').checked && fmt !== 'image/jpeg';
+    const blob = await stage.exportPNG(w, h, trans, fmt);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `mccandy-${w}x${h}${$('#exptrans').checked || S.view.bgMode === 'transparent' ? '-alpha' : ''}-${Date.now()}.png`;
+    a.download = `mccandy-${w}x${h}${trans || (S.view.bgMode === 'transparent' && fmt !== 'image/jpeg') ? '-alpha' : ''}-${Date.now()}.${ext}`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   } finally {
@@ -567,7 +594,8 @@ expBtn.addEventListener('click', async () => {
 
 const vt = $('#vtools');
 const tool = (id, label, title, fn) => {
-  const b = el('button', 'vt', label); b.dataset.id = id; b.title = title;
+  const b = el('button', 'vt'); b.dataset.id = id; b.title = title; b.setAttribute('aria-label', label);
+  b.innerHTML = `${ICON[id] || ''}<span>${label}</span>`;
   b.addEventListener('click', fn); vt.append(b); return b;
 };
 const sep = () => vt.append(el('span', 'vsep'));
