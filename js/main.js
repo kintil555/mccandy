@@ -29,13 +29,13 @@ function newLight(type, over = {}) {
     id, type, name: `Light ${id}`, enabled: true, shadow: false, color: '#ffffff',
     intensity: type === 'dir' ? 1.4 : 2.2, distance: type === 'dir' ? 0 : 10,
     x: +(Math.cos(a) * 3).toFixed(2), y: 2.5, z: +(Math.sin(a) * 3).toFixed(2),
-    glow: 0.3, inner: 0.6, cone: 35, penumbra: 0.4,
+    glow: 0.3, glowRadius: 2.5, inner: 0.6, cone: 35, penumbra: 0.4,
   };
   return { ...base, ...over };
 }
 
 S.lights.push(
-  newLight('point', { name: 'Key', color: '#ffb35c', intensity: 2.6, distance: 12, x: -2.8, y: 3.2, z: 2.6, glow: 0.55, inner: 0.9, shadow: true }),
+  newLight('point', { name: 'Key', color: '#ffb35c', intensity: 2.6, distance: 12, x: -2.8, y: 3.2, z: 2.6, glow: 1.0, glowRadius: 2.2, inner: 0.9, shadow: true }),
   newLight('point', { name: 'Rim', color: '#2de2e6', intensity: 2.4, distance: 10, x: 3, y: 2, z: -2.2, glow: 0.3, inner: 1.2 }),
   newLight('point', { name: 'Fill', color: '#ff3d8b', intensity: 1, distance: 10, x: 2.5, y: 0.6, z: 3.2, glow: 0, inner: 0.4 }),
 );
@@ -257,7 +257,10 @@ function renderLights() {
     slider(body, 'X', l, 'x', -8, 8, 0.05, lregs);
     slider(body, 'Y', l, 'y', -4, 8, 0.05, lregs);
     slider(body, 'Z', l, 'z', -8, 8, 0.05, lregs);
-    if (l.type !== 'dir') slider(body, 'Gradient glow', l, 'glow', 0, 2, 0.05, lregs);
+    if (l.type !== 'dir') {
+      slider(body, 'Gradient glow', l, 'glow', 0, 3, 0.05, lregs);
+      slider(body, 'Glow radius', l, 'glowRadius', 0.5, 8, 0.1, lregs);
+    }
     slider(body, 'Inner glow', l, 'inner', 0, 3, 0.05, lregs);
     if (l.type === 'spot') {
       slider(body, 'Cone angle', l, 'cone', 5, 80, 1, lregs);

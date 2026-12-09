@@ -241,7 +241,7 @@ export class Stage {
       const cone = Math.cos(THREE.MathUtils.degToRad(l.cone));
       const inner = Math.max(Math.cos(THREE.MathUtils.degToRad(l.cone * (1 - l.penumbra))), cone + 0.001);
       U.uLPar.value[i].set(TYPES[l.type], l.distance, cone, inner);
-      U.uLFx.value[i].set(l.glow, l.inner, 0);
+      U.uLFx.value[i].set(l.glow, l.inner, l.glowRadius);
     });
 
     this.floorU.uFloorOpacity.value = S.shadow.floorOpacity;

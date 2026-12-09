@@ -105,12 +105,14 @@ void main() {
     }
     col += albedo * uLCol[i] * ndl * att * lit;
 
-    // gradient glow: brighter the closer to the light, independent of surface angle
-    float range = dist > 0.0 ? dist : 8.0;
-    float g = pow(clamp(1.0 - d / range, 0.0, 1.0), uGlowPower) * mix(0.35, 1.0, ndl);
+    // gradient glow: soft airbrush gradient. Brightest where the light hits closest, fading out over glow radius
+    float dc = length(uLPos[i] - vec3(0.0, 1.0, 0.0));
+    float gt = clamp(1.0 - (d - max(dc - 0.9, 0.0)) / max(uLFx[i].z, 0.05), 0.0, 1.0);
+    float g = pow(smoothstep(0.0, 1.0, gt), uGlowPower) * smoothstep(0.0, 0.6, raw);
     if (type == 1) g *= cone;
     if (type == 2) g = 0.0;
-    add += (albedo * 0.85 + 0.15) * uLCol[i] * uLFx[i].x * g;
+    vec3 hue = uLCol[i] / max(max(uLCol[i].r, max(uLCol[i].g, uLCol[i].b)), 0.001);
+    add += albedo * hue * uLFx[i].x * g * 2.0 * lit;
 
     // inner glow: rim lit by this light's colour, only on the side facing it
     float facing = smoothstep(-0.25, 0.85, raw);
