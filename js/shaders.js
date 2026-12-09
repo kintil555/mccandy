@@ -124,7 +124,9 @@ void main() {
     // inner glow: only where the light is behind / grazing the surface as seen by the camera
     vec3 Hh = normalize(L + N * 0.35);
     float trans = pow(clamp(dot(V, -Hh), 0.0, 1.0), uRimPower * 0.5 + 0.5);
-    add += mix(uLCol[i], uLCol[i] * albedo * 1.6, 0.5) * uLFx[i].y * 2.5 * trans * edgeW * mix(att, 1.0, 0.25);
+    vec3 thue = uLCol[i] / max(max(uLCol[i].r, max(uLCol[i].g, uLCol[i].b)), 0.001);
+    float tk = 1.0 - exp(-uLFx[i].y * 1.5 * trans * edgeW * mix(att, 1.0, 0.25) * min(uLCol[i].x + uLCol[i].y + uLCol[i].z, 3.0) * 0.5);
+    add += mix(thue, thue * albedo * 1.5, 0.5) * tk * 0.85;
   }
   gl_FragColor = vec4(col + add, 1.0);
 }`;
@@ -183,6 +185,17 @@ uniform vec3 uBg1, uBg2;
 uniform float uExposure, uContrast, uSat, uVib, uHue, uTemp, uTintC, uGamma, uVignette;
 varying vec2 vUv;
 
+vec3 shoulder(vec3 c) {
+  // roll-off for highlights: half hue-preserving (brightest channel), half per-channel, so glow keeps colour without muddying normal tones
+  float m = max(c.r, max(c.g, c.b));
+  if (m <= 0.85) return c;
+  float t = 0.85 + 0.15 * (1.0 - exp(-(m - 0.85) / 0.15));
+  vec3 hueKeep = c * (t / m);
+  vec3 over = max(c - 0.85, 0.0);
+  vec3 perCh = min(c, vec3(0.85)) + 0.15 * (1.0 - exp(-over / 0.15));
+  return mix(perCh, hueKeep, 0.6);
+}
+
 vec3 toSrgb(vec3 c) {
   c = clamp(c, 0.0, 1.0);
   return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
@@ -230,7 +243,7 @@ void main() {
   }
   float a = clamp(s.a, 0.0, 1.0);
   vec3 c = a > 0.001 ? s.rgb / a : vec3(0.0);
-  c = toSrgb(c);
+  c = toSrgb(shoulder(max(c, 0.0)));
 
   if (uLineOn > 0.5 && a > 0.001) {
     vec2 off = uLineDir * uLineW / uSize;
