@@ -208,6 +208,7 @@ export class Player {
       const d = D[name];
       const g = new THREE.Group();
       g.position.set(d.pivot[0] * PX, d.pivot[1] * PX, d.pivot[2] * PX);
+      g.userData.pivot = [d.pivot[0] * PX, d.pivot[1] * PX, d.pivot[2] * PX];
       const id = PART_IDS[name];
       [false, true].forEach((overlay) => {
         const geo = boxGeometry(d.size, overlay ? d.uvO : d.uv, overlay ? d.inf : 0);
@@ -227,12 +228,14 @@ export class Player {
 
   setSlim(slim) { if (slim !== this.slim) this.build(slim); }
 
-  /** pose: {head:[x,y,z]deg, ...}; xform: {rotX,rotY,rotZ,posY} */
-  applyPose(pose, xform) {
+  /** pose: {head:[x,y,z]deg, ...}; xform: {rotX,rotY,rotZ,posY}; offs: {head:[x,y,z] local units, ...} (part move) */
+  applyPose(pose, xform, offs = {}) {
     const r = THREE.MathUtils.degToRad;
     Object.keys(this.parts).forEach((k) => {
       const p = pose[k] || [0, 0, 0];
       this.parts[k].rotation.set(r(p[0]), r(p[1]), r(p[2]), 'YXZ');
+      const pv = this.parts[k].userData.pivot, o = offs[k] || [0, 0, 0];
+      this.parts[k].position.set(pv[0] + o[0], pv[1] + o[1], pv[2] + o[2]);
     });
     this.root.rotation.set(r(xform.rotX), r(xform.rotY), r(xform.rotZ), 'YXZ');
     this.root.position.set(xform.posX || 0, xform.posY, xform.posZ || 0);

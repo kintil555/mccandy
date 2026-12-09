@@ -12,6 +12,7 @@ const S = {
   cam: { ...DEFAULT_CAM },
   model: { slim: false, rotX: 0, rotY: -20, rotZ: 0, posX: 0, posY: 0, posZ: 0 },
   pose: JSON.parse(JSON.stringify(POSES.Hero)),
+  offs: { head: [0, 0, 0], body: [0, 0, 0], armR: [0, 0, 0], armL: [0, 0, 0], legR: [0, 0, 0], legL: [0, 0, 0] },
   ambient: { color: '#4d3fb0', intensity: 0.3 },
   wrap: 0.05,
   glowPower: 2,
@@ -161,7 +162,7 @@ const page = (n) => $(`.page[data-page="${n}"]`);
     const b = el('button', 'btn small', name);
     b.addEventListener('click', () => {
       const np = stage.presetPose(name);
-      Object.keys(np).forEach((k) => { np[k].forEach((v, i) => { S.pose[k][i] = v; }); });
+      Object.keys(np).forEach((k) => { np[k].forEach((v, i) => { S.pose[k][i] = v; }); S.offs[k].fill(0); });
       refreshAll(); redraw();
     });
     pb.append(b);
@@ -173,6 +174,9 @@ const page = (n) => $(`.page[data-page="${n}"]`);
     slider(d, 'Pitch', S.pose[k], 0, -180, 180, 1);
     slider(d, 'Turn', S.pose[k], 1, -180, 180, 1);
     slider(d, 'Roll', S.pose[k], 2, -180, 180, 1);
+    slider(d, 'Move X', S.offs[k], 0, -1, 1, 0.01);
+    slider(d, 'Move Y', S.offs[k], 1, -1, 1, 0.01);
+    slider(d, 'Move Z', S.offs[k], 2, -1, 1, 0.01);
   });
 
   const tr = section(p, 'Transform');
@@ -443,6 +447,7 @@ presetFile.addEventListener('change', async () => {
     ['view', 'model', 'cam', 'ambient', 'shadow', 'line', 'cc', 'bloom'].forEach((k) => { if (d[k]) Object.assign(S[k], d[k]); });
     ['wrap', 'glowPower', 'rimPower', 'viewDep', 'glowBg'].forEach((k) => { if (typeof d[k] === 'number') S[k] = d[k]; });
     if (d.pose) Object.keys(S.pose).forEach((k) => { if (d.pose[k]) d.pose[k].forEach((v, i) => { S.pose[k][i] = v; }); });
+    Object.keys(S.offs).forEach((k) => { const o = d.offs && d.offs[k]; S.offs[k].forEach((_, i) => { S.offs[k][i] = o && typeof o[i] === 'number' ? o[i] : 0; }); });
     if (Array.isArray(d.lights)) {
       S.lights = d.lights.slice(0, MAXL).map((l) => newLight(l.type in { point: 1, spot: 1, dir: 1 } ? l.type : 'point', l));
       lid = Math.max(lid, ...S.lights.map((l) => l.id));
@@ -487,22 +492,20 @@ tool('free', 'Free view', 'Orbit freely and see the camera object (0)', () => se
 tool('align', 'Camera ← view', 'Snap the render camera to this view', () => { stage.camToView(); syncTools(); refreshAll(); });
 sep();
 tool('translate', 'Move', 'Move gizmo (G)', () => setGizmo('translate'));
-tool('rotate', 'Rotate', 'Rotate gizmo, model only (R)', () => setGizmo('rotate'));
+tool('rotate', 'Rotate', 'Rotate gizmo (R)', () => setGizmo('rotate'));
 sep();
 tool('grid', 'Grid', 'Floor grid (viewport only, not exported)', () => { S.view.grid = !S.view.grid; syncTools(); redraw(); });
 
 function syncTools() {
   vt.querySelectorAll('.vt').forEach((b) => {
     const id = b.dataset.id;
-    const on = { camera: S.view.mode === 'camera', free: S.view.mode === 'free', translate: stage.gizmoMode === 'translate' && !(stage.sel && stage.sel.kind === 'part'), rotate: stage.gizmoMode === 'rotate' || !!(stage.sel && stage.sel.kind === 'part'), grid: S.view.grid }[id];
+    const on = { camera: S.view.mode === 'camera', free: S.view.mode === 'free', translate: stage.gizmoMode === 'translate', rotate: stage.gizmoMode === 'rotate', grid: S.view.grid }[id];
     b.classList.toggle('on', !!on);
     if (id === 'align') b.hidden = S.view.mode !== 'free';
   });
 }
 function setView(m) { stage.setMode(m); syncTools(); redraw(); }
 function setGizmo(m) {
-  // parts only rotate (pose has no offsets): Move on a part moves the whole model instead
-  if (m === 'translate' && stage.sel && stage.sel.kind === 'part') selectObj({ kind: 'model' });
   stage.setGizmoMode(m);
   syncTools();
 }

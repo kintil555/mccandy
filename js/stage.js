@@ -246,14 +246,14 @@ export class Stage {
     if (!sel) this.tc.detach();
     else {
       this.tc.attach(sel.kind === 'model' ? this.player.root : sel.kind === 'part' ? this.player.parts[sel.key] : this.proxy);
-      this.tc.setMode(sel.kind === 'model' ? this.gizmoMode : sel.kind === 'part' ? 'rotate' : 'translate');
+      this.tc.setMode(sel.kind === 'model' || sel.kind === 'part' ? this.gizmoMode : 'translate');
     }
     this.invalidate();
   }
 
   setGizmoMode(m) {
     this.gizmoMode = m;
-    if (this.sel && this.sel.kind === 'model') this.tc.setMode(m);
+    if (this.sel && (this.sel.kind === 'model' || this.sel.kind === 'part')) this.tc.setMode(m);
     this.invalidate();
   }
 
@@ -281,7 +281,9 @@ export class Stage {
     else if (s.kind === 'target') { S.cam.tx = f(o.position.x); S.cam.ty = f(o.position.y); S.cam.tz = f(o.position.z); }
     else if (s.kind === 'part') {
       const D = THREE.MathUtils.radToDeg;
-      S.pose[s.key] = [f(wrap180(D(o.rotation.x))), f(wrap180(D(o.rotation.y))), f(wrap180(D(o.rotation.z)))];
+      const pv = o.userData.pivot || [0, 0, 0];
+      if (this.tc.mode === 'rotate') S.pose[s.key] = [f(wrap180(D(o.rotation.x))), f(wrap180(D(o.rotation.y))), f(wrap180(D(o.rotation.z)))];
+      else S.offs[s.key] = [f(o.position.x - pv[0]), f(o.position.y - pv[1]), f(o.position.z - pv[2])];
     } else {
       const D = THREE.MathUtils.radToDeg, m = S.model;
       m.posX = f(o.position.x); m.posY = f(o.position.y); m.posZ = f(o.position.z);
@@ -490,7 +492,7 @@ export class Stage {
     this.floorU.uFloorColor.value.set(fc.r, fc.g, fc.b);
     this.floor.visible = S.shadow.floor || gridOn;
     this.player.setSlim(S.model.slim);
-    this.player.applyPose(S.pose, S.model);
+    this.player.applyPose(S.pose, S.model, S.offs);
 
     // line highlight
     const ln = S.line;
