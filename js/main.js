@@ -1,6 +1,7 @@
 import { Stage, DEFAULT_CAM } from './stage.js';
 import { POSES, makeDefaultSkin } from './player.js';
 import { MAXL } from './shaders.js';
+import { loadBbmodelFile } from './bbmodel.js';
 
 /* ---------------- state ---------------- */
 
@@ -149,12 +150,35 @@ const page = (n) => $(`.page[data-page="${n}"]`);
     img.src = url;
   };
   file.addEventListener('change', () => { loadFile(file.files[0]); file.value = ''; });
+  const bb = el('div', 'btns');
+  const bbUp = el('label', 'btn small', 'Load .bbmodel…');
+  bbUp.style.cursor = 'pointer';
+  const bbFile = el('input');
+  bbFile.type = 'file'; bbFile.accept = '.bbmodel,application/json';
+  bbUp.append(bbFile);
+  const bbReset = el('button', 'btn small', 'Back to player');
+  bb.append(bbUp, bbReset);
+  sk.append(bb);
+  const bbNote = el('p', 'sub', 'Blockbench .bbmodel: geometry + textures (cubes, meshes, box/per-face UV). Animations are ignored.');
+  sk.append(bbNote);
+  const loadBb = async (f) => {
+    if (!f) return;
+    try {
+      const notes = stage.setBbmodel(await loadBbmodelFile(f));
+      selectObj(null);
+      bbNote.textContent = `Loaded ${f.name}` + (notes.length ? ` (${notes.join('; ')})` : '');
+      refreshAll(); redraw();
+    } catch (e) { bbNote.textContent = `Error: ${e.message}`; }
+  };
+  bbFile.addEventListener('change', () => { loadBb(bbFile.files[0]); bbFile.value = ''; });
+  bbReset.addEventListener('click', () => { stage.clearBbmodel(); selectObj(null); bbNote.textContent = 'Back to the player model.'; redraw(); });
+
   reset.addEventListener('click', () => { S.model.slim = stage.setSkinImage(makeDefaultSkin()); refreshAll(); redraw(); });
 
   const st = $('#stage');
   ['dragenter', 'dragover'].forEach((ev) => st.addEventListener(ev, (e) => { e.preventDefault(); st.classList.add('drop'); }));
   ['dragleave', 'drop'].forEach((ev) => st.addEventListener(ev, (e) => { e.preventDefault(); st.classList.remove('drop'); }));
-  st.addEventListener('drop', (e) => loadFile(e.dataTransfer.files[0]));
+  st.addEventListener('drop', (e) => { const f = e.dataTransfer.files[0]; if (f && /\.bbmodel$/i.test(f.name)) loadBb(f); else loadFile(f); });
 
   const po = section(p, 'Pose', true);
   const pb = el('div', 'btns');

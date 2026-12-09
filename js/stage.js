@@ -94,13 +94,17 @@ export class Stage {
       uShadowFade: { value: 2 },
     };
 
-    const litMat = (overlay) => new THREE.ShaderMaterial({
-      uniforms: { ...this.U, uCut: { value: overlay ? 1 : 0 } },
+    this.whiteTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    this.whiteTex.needsUpdate = true;
+    const litMat = (overlay, id, o) => new THREE.ShaderMaterial({
+      uniforms: { ...this.U, uCut: { value: overlay ? 1 : 0 }, ...(o ? { uMap: { value: o.map || this.whiteTex } } : {}) },
       vertexShader: LIT_VERT, fragmentShader: LIT_FRAG,
+      side: o && o.double ? THREE.DoubleSide : THREE.FrontSide,
     });
-    const idMat = (overlay, id) => new THREE.ShaderMaterial({
-      uniforms: { uMap: this.U.uMap, uCut: { value: overlay ? 1 : 0 }, uId: { value: id } },
+    const idMat = (overlay, id, o) => new THREE.ShaderMaterial({
+      uniforms: { uMap: o ? { value: o.map || this.whiteTex } : this.U.uMap, uCut: { value: overlay ? 1 : 0 }, uId: { value: id } },
       vertexShader: ID_VERT, fragmentShader: ID_FRAG,
+      side: o && o.double ? THREE.DoubleSide : THREE.FrontSide,
     });
     this.player = new Player(litMat, idMat);
     this.scene.add(this.player.root);
@@ -388,6 +392,15 @@ export class Stage {
     t.generateMipmaps = false;
     t.needsUpdate = true;
   }
+
+  /** load a Blockbench model (parsed by bbmodel.js); returns notes */
+  setBbmodel(parsed) {
+    this.player.setCustom(parsed);
+    this.invalidate();
+    return parsed.notes;
+  }
+
+  clearBbmodel() { this.player.clearCustom(); this.invalidate(); }
 
   setSkinImage(img) {
     const c = normaliseSkin(img);

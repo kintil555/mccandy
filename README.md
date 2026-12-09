@@ -15,6 +15,9 @@ Browser-based Minecraft thumbnail renderer (three.js, no build step).
 - PNG export up to 3840 px wide; "Transparent" checkbox exports an alpha background (glow kept as soft alpha) without changing the preview background
 
 ## Phase 2 (done: bloom, save/load preset JSON, closer default camera)
+## .bbmodel import (done)
+Model tab > "Load .bbmodel…" or drop the file on the viewport. Geometry + textures only (cubes, meshes, box/per-face UV, double-sided); animations ignored.
+
 ## Next
 Blockbench-style model editing/import, bloom, presets save/load, skin by username, more passes.
 
