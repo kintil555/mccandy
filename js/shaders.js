@@ -159,6 +159,8 @@ export const FINAL_FRAG = /* glsl */ `
 precision highp float;
 uniform sampler2D uScene;
 uniform sampler2D uId;
+uniform sampler2D uBloomTex;
+uniform float uBloom;
 uniform vec2 uSize;
 // line highlights
 uniform float uLineOn, uLineW, uLineOpacity, uLineTint, uLineInner;
@@ -211,6 +213,11 @@ vec3 grade(vec3 c, vec2 uv) {
 
 void main() {
   vec4 s = texture2D(uScene, vUv);
+  if (uBloom > 0.0) {
+    vec4 b = texture2D(uBloomTex, vUv);
+    s.rgb += b.rgb * uBloom;
+    s.a += b.a * uBloom;
+  }
   float a = clamp(s.a, 0.0, 1.0);
   vec3 c = a > 0.001 ? s.rgb / a : vec3(0.0);
   c = toSrgb(c);
@@ -242,4 +249,26 @@ void main() {
     outc = vec4(grade(mix(bg, c, a), vUv), 1.0);
   }
   gl_FragColor = outc;
+}`;
+
+export const BLUR_FRAG = /* glsl */ `
+precision highp float;
+uniform sampler2D uTex;
+uniform vec2 uDir;      // texel step * radius
+uniform float uMode;    // 0 = bright extract, 1 = blur
+uniform float uThreshold;
+varying vec2 vUv;
+void main() {
+  if (uMode < 0.5) {
+    vec4 c = texture2D(uTex, vUv);
+    vec3 rgb = c.a > 0.001 ? c.rgb / c.a : vec3(0.0);
+    float l = max(rgb.r, max(rgb.g, rgb.b));
+    float k = smoothstep(uThreshold, uThreshold + 0.5, l);
+    gl_FragColor = vec4(c.rgb * k, c.a * k);
+    return;
+  }
+  vec4 sum = texture2D(uTex, vUv) * 0.227027;
+  sum += (texture2D(uTex, vUv + uDir * 1.3846) + texture2D(uTex, vUv - uDir * 1.3846)) * 0.316216;
+  sum += (texture2D(uTex, vUv + uDir * 3.2308) + texture2D(uTex, vUv - uDir * 3.2308)) * 0.070270;
+  gl_FragColor = sum;
 }`;

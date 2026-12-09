@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/OrbitControls.js';
 import { Player, POSES, normaliseSkin, detectSlim, makeDefaultSkin } from './player.js';
-import { MAXL, LIT_VERT, LIT_FRAG, ID_VERT, ID_FRAG, FLOOR_FRAG, FINAL_VERT, FINAL_FRAG } from './shaders.js';
+import { MAXL, LIT_VERT, LIT_FRAG, ID_VERT, ID_FRAG, FLOOR_FRAG, FINAL_VERT, FINAL_FRAG, BLUR_FRAG } from './shaders.js';
 
 const TARGET = new THREE.Vector3(0, 1, 0);
 const TYPES = { point: 0, spot: 1, dir: 2 };
@@ -29,7 +29,7 @@ export class Stage {
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(S.view.fov, 16 / 9, 0.05, 100);
-    this.camera.position.set(1.7, 1.5, 3.7);
+    this.camera.position.set(1.5, 1.55, 3.1);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.target.copy(TARGET);
     this.controls.enablePan = true;
@@ -110,7 +110,19 @@ export class Stage {
     const rtOpts = { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: true };
     this.rtScene = new THREE.WebGLRenderTarget(2, 2, { ...rtOpts, samples: 4, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
     this.rtId = new THREE.WebGLRenderTarget(2, 2, { ...rtOpts, samples: 0, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+    const bo = { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
+    this.rtBA = new THREE.WebGLRenderTarget(2, 2, bo);
+    this.rtBB = new THREE.WebGLRenderTarget(2, 2, bo);
+    this.BU = { uTex: { value: null }, uDir: { value: new THREE.Vector2() }, uMode: { value: 0 }, uThreshold: { value: 1 } };
+    this.blurScene = new THREE.Scene();
+    const bq = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+      uniforms: this.BU, vertexShader: FINAL_VERT, fragmentShader: BLUR_FRAG,
+      depthTest: false, depthWrite: false, blending: THREE.NoBlending,
+    }));
+    bq.frustumCulled = false;
+    this.blurScene.add(bq);
     this.FU = {
+      uBloomTex: { value: this.rtBA.texture }, uBloom: { value: 0 },
       uScene: { value: this.rtScene.texture }, uId: { value: this.rtId.texture }, uSize: { value: new THREE.Vector2(2, 2) },
       uLineOn: { value: 1 }, uLineW: { value: 3 }, uLineOpacity: { value: 1 }, uLineTint: { value: 0 }, uLineInner: { value: 1 },
       uLineColor: { value: new THREE.Vector3(1, 1, 1) }, uLineDir: { value: new THREE.Vector2(-0.7, 0.7) },
@@ -157,6 +169,8 @@ export class Stage {
     this.renderer.setSize(w, h, false);
     this.rtScene.setSize(w, h);
     this.rtId.setSize(w, h);
+    this.rtBA.setSize(Math.max(2, w >> 1), Math.max(2, h >> 1));
+    this.rtBB.setSize(Math.max(2, w >> 1), Math.max(2, h >> 1));
     this.FU.uSize.value.set(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -328,6 +342,25 @@ export class Stage {
       r.clear();
       r.render(scene, cam);
     });
+
+    // bloom: bright-pass -> separable blur x2 (half res)
+    FU.uBloom.value = S.bloom.strength;
+    if (S.bloom.strength > 0) {
+      const bw = this.rtBA.width, bh = this.rtBA.height;
+      const rad = S.bloom.radius * (this.size.h / 1080);
+      const run = (src, dst, mode, dx, dy) => {
+        this.BU.uTex.value = src.texture; this.BU.uMode.value = mode;
+        this.BU.uDir.value.set(dx / bw, dy / bh);
+        this.BU.uThreshold.value = S.bloom.threshold;
+        r.setRenderTarget(dst); r.clear(); r.render(this.blurScene, this.finalCam);
+      };
+      run(this.rtScene, this.rtBA, 0, 0, 0);
+      for (let i = 0; i < 2; i++) {
+        const k = rad * (1 + i * 1.8);
+        run(this.rtBA, this.rtBB, 1, k, 0);
+        run(this.rtBB, this.rtBA, 1, 0, k);
+      }
+    }
 
     // 4) composite + line highlights + colour correction
     r.setRenderTarget(null);

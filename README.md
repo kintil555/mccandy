@@ -14,7 +14,8 @@ Browser-based Minecraft thumbnail renderer (three.js, no build step).
 - Color correction: exposure, contrast, saturation, vibrance, hue, temperature, tint, gamma, vignette
 - PNG export (transparent or background), up to 3840 px wide
 
-## Phase 2 (planned)
+## Phase 2 (done: bloom, save/load preset JSON, closer default camera)
+## Next
 Blockbench-style model editing/import, bloom, presets save/load, skin by username, more passes.
 
 three.js r170 vendored in `vendor/` (MIT).

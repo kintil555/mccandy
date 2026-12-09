@@ -8,7 +8,7 @@ let lid = 0;
 const NEUTRAL_CC = { exposure: 0, contrast: 1, saturation: 1, vibrance: 0, hue: 0, temp: 0, tint: 0, gamma: 1, vignette: 0 };
 
 const S = {
-  view: { fov: 35, roll: 0, aspect: '16:9', bgMode: 'gradient', bg1: '#1a1230', bg2: '#4b1a5e', bgAngle: 60 },
+  view: { fov: 45, roll: 0, aspect: '16:9', bgMode: 'gradient', bg1: '#1a1230', bg2: '#4b1a5e', bgAngle: 60 },
   model: { slim: false, rotX: 0, rotY: -20, rotZ: 0, posY: 0 },
   pose: JSON.parse(JSON.stringify(POSES.Hero)),
   ambient: { color: '#7a86ff', intensity: 0.28 },
@@ -18,6 +18,7 @@ const S = {
   shadow: { opacity: 0.7, gradient: 0.5, fade: 2.5, floor: true, floorOpacity: 0.55, color: '#05050d' },
   lights: [],
   line: { on: true, width: 3, opacity: 0.85, color: '#ffffff', tint: 0.35, auto: true, angle: 135, inner: true },
+  bloom: { strength: 0.35, threshold: 0.8, radius: 6 },
   cc: { ...NEUTRAL_CC, contrast: 1.08, saturation: 1.15, vibrance: 0.25, vignette: 0.25 },
 };
 
@@ -182,7 +183,7 @@ const page = (n) => $(`.page[data-page="${n}"]`);
   slider(cm, 'Dutch roll', S.view, 'roll', -45, 45, 0.5);
   const rv = el('button', 'btn small', 'Reset view');
   rv.addEventListener('click', () => {
-    stage.camera.position.set(1.7, 1.5, 3.7);
+    stage.camera.position.set(1.5, 1.55, 3.1);
     stage.controls.target.set(0, 1, 0);
     stage.controls.update();
     redraw();
@@ -349,6 +350,11 @@ stage.onFrame = (ls) => { lastScreen = ls; paintHandles(); };
   slider(gl, 'Inner glow width', S, 'rimPower', 0.5, 8, 0.05);
   gl.append(el('p', 'sub', 'Strength is set per light (Lights tab): gradient glow brightens surfaces near the light; inner glow rims the model in the light color.'));
 
+  const bl = section(p, 'Bloom', true);
+  slider(bl, 'Strength', S.bloom, 'strength', 0, 2, 0.01);
+  slider(bl, 'Threshold', S.bloom, 'threshold', 0, 3, 0.01);
+  slider(bl, 'Radius', S.bloom, 'radius', 1, 20, 0.5);
+
   const sh = section(p, 'Shadow', true);
   slider(sh, 'Opacity', S.shadow, 'opacity', 0, 1, 0.01);
   slider(sh, 'Gradient', S.shadow, 'gradient', 0, 1, 0.01);
@@ -409,6 +415,34 @@ function fit() {
 new ResizeObserver(fit).observe(stageEl);
 $('#aspect').addEventListener('change', (e) => { S.view.aspect = e.target.value; fit(); });
 window.addEventListener('resize', fit);
+
+const clone = (o) => JSON.parse(JSON.stringify(o));
+$('#savePreset').addEventListener('click', () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(clone(S), null, 2)], { type: 'application/json' }));
+  a.download = 'mccandy-preset.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+});
+const presetFile = $('#presetFile');
+$('#loadPreset').addEventListener('click', () => presetFile.click());
+presetFile.addEventListener('change', async () => {
+  const f = presetFile.files[0]; presetFile.value = '';
+  if (!f) return;
+  try {
+    const d = JSON.parse(await f.text());
+    ['view', 'model', 'ambient', 'shadow', 'line', 'cc', 'bloom'].forEach((k) => { if (d[k]) Object.assign(S[k], d[k]); });
+    ['wrap', 'glowPower', 'rimPower'].forEach((k) => { if (typeof d[k] === 'number') S[k] = d[k]; });
+    if (d.pose) Object.keys(S.pose).forEach((k) => { if (d.pose[k]) d.pose[k].forEach((v, i) => { S.pose[k][i] = v; }); });
+    if (Array.isArray(d.lights)) {
+      S.lights = d.lights.slice(0, MAXL).map((l) => newLight(l.type in { point: 1, spot: 1, dir: 1 } ? l.type : 'point', l));
+      lid = Math.max(lid, ...S.lights.map((l) => l.id));
+      selId = null; renderLights();
+    }
+    $('#aspect').value = S.view.aspect;
+    refreshAll(); fit(); redraw();
+  } catch (e) { alert('Invalid preset file'); }
+});
 
 const expBtn = $('#export');
 expBtn.addEventListener('click', async () => {
