@@ -75,6 +75,7 @@ export class Stage {
       uAmbient: { value: new THREE.Vector3() },
       uWrap: { value: 0 },
       uGlowPower: { value: 2 },
+      uBleed: { value: 0 },
       uRimPower: { value: 3 },
       uViewDep: { value: 0 },
       uShadowOpacity: { value: 0.75 },
@@ -533,6 +534,7 @@ export class Stage {
     U.uAmbient.value.set(amb.r, amb.g, amb.b).multiplyScalar(S.ambient.intensity);
     U.uWrap.value = S.wrap;
     U.uGlowPower.value = S.glowPower;
+    U.uBleed.value = S.bleed || 0;
     U.uRimPower.value = S.rimPower;
     U.uViewDep.value = S.viewDep;
     U.uShadowOpacity.value = S.shadow.opacity;

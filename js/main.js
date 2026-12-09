@@ -21,6 +21,7 @@ const S = {
   rimPower: 3,
   viewDep: 0.6,
   glowBg: 0.6,
+  bleed: 0,
   shadow: { opacity: 0.7, gradient: 1, fade: 0.2, soft: 0, floor: true, floorOpacity: 0.55, color: '#05050d' },
   lights: [],
   line: { on: true, width: 3, opacity: 0.85, color: '#ffffff', tint: 0.35, auto: true, angle: 135, inner: true },
@@ -464,6 +465,7 @@ stage.onFrame = (ls) => { lastScreen = ls; paintHandles(); };
   slider(gl, 'Inner glow spread', S, 'rimPower', 0.5, 8, 0.05);
   slider(gl, 'Edge focus', S, 'viewDep', 0, 1, 0.01);
   slider(gl, 'Background glow', S, 'glowBg', 0, 2, 0.01);
+  slider(gl, 'Back-light bleed', S, 'bleed', 0, 2, 0.01);
   gl.append(el('p', 'sub', 'Strength is set per light (Lights tab): gradient glow brightens surfaces near the light; inner glow bleeds the light color through edges when the light is behind or grazing.'));
 
   const bl = section(p, 'Bloom', true);
@@ -551,7 +553,7 @@ const presetFile = $('#presetFile');
 $('#loadPreset').addEventListener('click', () => presetFile.click());
 function applyPreset(d) {
   ['view', 'model', 'cam', 'ambient', 'shadow', 'line', 'cc', 'bloom'].forEach((k) => { if (d[k]) Object.assign(S[k], d[k]); });
-  ['wrap', 'glowPower', 'rimPower', 'viewDep', 'glowBg'].forEach((k) => { if (typeof d[k] === 'number') S[k] = d[k]; });
+  ['wrap', 'glowPower', 'rimPower', 'viewDep', 'glowBg', 'bleed'].forEach((k) => { if (typeof d[k] === 'number') S[k] = d[k]; });
   if (d.pose) Object.keys(S.pose).forEach((k) => { if (d.pose[k]) d.pose[k].forEach((v, i) => { S.pose[k][i] = v; }); });
   Object.keys(S.offs).forEach((k) => { const o = d.offs && d.offs[k]; S.offs[k].forEach((_, i) => { S.offs[k][i] = o && typeof o[i] === 'number' ? o[i] : 0; }); });
   if (Array.isArray(d.lights)) {

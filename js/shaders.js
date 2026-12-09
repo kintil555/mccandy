@@ -75,6 +75,7 @@ uniform float uWrap;
 uniform float uGlowPower;
 uniform float uRimPower;
 uniform float uViewDep;
+uniform float uBleed;   // back-light bleed (light through the form), 0 = off
 uniform float uShadowOpacity;
 uniform int uCount;
 uniform int uShadowIdx;
@@ -165,7 +166,7 @@ void main() {
     float trans = pow(clamp(dot(V, -Hh), 0.0, 1.0), uRimPower * 0.5 + 0.5);
     float edge = mix(1.0, fres, uViewDep);
     float back = smoothstep(0.05, -0.3, raw);   // only light that is really behind the surface can bleed through
-    col += satA * hue * min(lmax, 1.5) * att * lit * mix(att, 1.0, 0.25) * trans * back * edge * uLFx[i].y * 0.4;
+    col += uBleed * satA * hue * min(lmax, 1.5) * att * lit * mix(att, 1.0, 0.25) * trans * back * edge * uLFx[i].y * 0.4;
   }
   gl_FragColor = vec4(col, 1.0);
 }`;
