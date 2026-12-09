@@ -494,13 +494,18 @@ tool('grid', 'Grid', 'Floor grid (viewport only, not exported)', () => { S.view.
 function syncTools() {
   vt.querySelectorAll('.vt').forEach((b) => {
     const id = b.dataset.id;
-    const on = { camera: S.view.mode === 'camera', free: S.view.mode === 'free', translate: stage.gizmoMode === 'translate', rotate: stage.gizmoMode === 'rotate', grid: S.view.grid }[id];
+    const on = { camera: S.view.mode === 'camera', free: S.view.mode === 'free', translate: stage.gizmoMode === 'translate' && !(stage.sel && stage.sel.kind === 'part'), rotate: stage.gizmoMode === 'rotate' || !!(stage.sel && stage.sel.kind === 'part'), grid: S.view.grid }[id];
     b.classList.toggle('on', !!on);
     if (id === 'align') b.hidden = S.view.mode !== 'free';
   });
 }
 function setView(m) { stage.setMode(m); syncTools(); redraw(); }
-function setGizmo(m) { stage.setGizmoMode(m); syncTools(); }
+function setGizmo(m) {
+  // parts only rotate (pose has no offsets): Move on a part moves the whole model instead
+  if (m === 'translate' && stage.sel && stage.sel.kind === 'part') selectObj({ kind: 'model' });
+  stage.setGizmoMode(m);
+  syncTools();
+}
 stage.onGizmo = () => { refreshAll(); };
 
 const selectObj = (sel) => {
@@ -521,6 +526,7 @@ canvas.addEventListener('pointerup', (e) => {
   const r = canvas.getBoundingClientRect();
   const hit = stage.pick(((e.clientX - r.left) / r.width) * 2 - 1, -(((e.clientY - r.top) / r.height) * 2 - 1), e.shiftKey);
   selectObj(hit);
+  syncTools();
 });
 window.addEventListener('keydown', (e) => {
   const t = e.target;
