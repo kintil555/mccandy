@@ -15,7 +15,7 @@ const S = {
   wrap: 0.15,
   glowPower: 2,
   rimPower: 3,
-  viewDep: 0,
+  viewDep: 0.6,
   shadow: { opacity: 0.7, gradient: 0.5, fade: 2.5, floor: true, floorOpacity: 0.55, color: '#05050d' },
   lights: [],
   line: { on: true, width: 3, opacity: 0.85, color: '#ffffff', tint: 0.35, auto: true, angle: 135, inner: true },
@@ -37,7 +37,7 @@ function newLight(type, over = {}) {
 
 S.lights.push(
   newLight('point', { name: 'Key', color: '#ffb35c', intensity: 2.6, distance: 12, x: -2.8, y: 3.2, z: 2.6, glow: 1.0, glowRadius: 2.2, inner: 0.9, shadow: true }),
-  newLight('point', { name: 'Rim', color: '#2de2e6', intensity: 2.4, distance: 10, x: 3, y: 2, z: -2.2, glow: 0.3, inner: 1.2 }),
+  newLight('point', { name: 'Rim', color: '#2de2e6', intensity: 2.4, distance: 10, x: 3, y: 2, z: -2.2, glow: 0.3, inner: 2.2 }),
   newLight('point', { name: 'Fill', color: '#ff3d8b', intensity: 1, distance: 10, x: 2.5, y: 0.6, z: 3.2, glow: 0, inner: 0.4 }),
 );
 
@@ -351,9 +351,9 @@ stage.onFrame = (ls) => { lastScreen = ls; paintHandles(); };
 
   const gl = section(p, 'Glow shaping', true);
   slider(gl, 'Gradient falloff', S, 'glowPower', 0.5, 6, 0.05);
-  slider(gl, 'Inner glow width', S, 'rimPower', 0.5, 8, 0.05);
-  slider(gl, 'Reflection (view rim)', S, 'viewDep', 0, 1, 0.01);
-  gl.append(el('p', 'sub', 'Strength is set per light (Lights tab): gradient glow brightens surfaces near the light; inner glow rims the model in the light color.'));
+  slider(gl, 'Inner glow spread', S, 'rimPower', 0.5, 8, 0.05);
+  slider(gl, 'Edge focus', S, 'viewDep', 0, 1, 0.01);
+  gl.append(el('p', 'sub', 'Strength is set per light (Lights tab): gradient glow brightens surfaces near the light; inner glow bleeds the light color through edges when the light is behind or grazing.'));
 
   const bl = section(p, 'Bloom', true);
   slider(bl, 'Strength', S.bloom, 'strength', 0, 2, 0.01);

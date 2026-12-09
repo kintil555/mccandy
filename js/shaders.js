@@ -81,9 +81,9 @@ void main() {
 
   vec3 col = albedo * uAmbient;
   vec3 add = vec3(0.0);
-  // inner glow: stable face-edge glow (camera independent) blended with optional view-dependent rim
+  // inner glow = light bleeding through the edges (subsurface/transmission feel)
   float fe = 1.0 - 2.0 * min(min(vFace.x, 1.0 - vFace.x), min(vFace.y, 1.0 - vFace.y));
-  float fres = mix(0.45 * pow(clamp(fe, 0.0, 1.0), uRimPower * 2.0 + 2.0), pow(1.0 - clamp(dot(N, V), 0.0, 1.0), uRimPower), uViewDep);
+  float edgeW = mix(1.0, pow(clamp(fe, 0.0, 1.0), 2.0), uViewDep);
 
   float sh = 0.0;
   bool haveSh = (uShadowIdx >= 0) && uShadowOn > 0.5;
@@ -121,9 +121,10 @@ void main() {
     vec3 hue = uLCol[i] / max(max(uLCol[i].r, max(uLCol[i].g, uLCol[i].b)), 0.001);
     add += albedo * hue * uLFx[i].x * g * 2.0 * lit;
 
-    // inner glow: rim lit by this light's colour, only on the side facing it
-    float facing = smoothstep(-0.25, 0.85, raw);
-    add += uLCol[i] * uLFx[i].y * fres * facing * mix(att, 1.0, 0.35) * mix(vec3(1.0), albedo, 0.35);
+    // inner glow: only where the light is behind / grazing the surface as seen by the camera
+    vec3 Hh = normalize(L + N * 0.35);
+    float trans = pow(clamp(dot(V, -Hh), 0.0, 1.0), uRimPower * 0.5 + 0.5);
+    add += mix(uLCol[i], uLCol[i] * albedo * 1.6, 0.5) * uLFx[i].y * 2.5 * trans * edgeW * mix(att, 1.0, 0.25);
   }
   gl_FragColor = vec4(col + add, 1.0);
 }`;
