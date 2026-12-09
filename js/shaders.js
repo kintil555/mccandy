@@ -80,7 +80,7 @@ void main() {
   vec3 V = normalize(cameraPosition - vWorldPos);
 
   vec3 col = albedo * uAmbient;
-  vec3 add = vec3(0.0);
+  vec3 keep = vec3(1.0);   // screen-blend accumulator for glows (bounded, never bleaches)
   // inner glow = light bleeding through the edges (subsurface/transmission feel)
   float fe = 1.0 - 2.0 * min(min(vFace.x, 1.0 - vFace.x), min(vFace.y, 1.0 - vFace.y));
   float edgeW = mix(1.0, pow(clamp(fe, 0.0, 1.0), 2.0), uViewDep);
@@ -119,16 +119,20 @@ void main() {
     if (type == 1) g *= cone;
     if (type == 2) g = 0.0;
     vec3 hue = uLCol[i] / max(max(uLCol[i].r, max(uLCol[i].g, uLCol[i].b)), 0.001);
-    add += albedo * hue * uLFx[i].x * g * 2.0 * lit;
+    // lighten the surface's OWN colour (tinted by the light) so dark skins glow vivid instead of going grey
+    vec3 chromaG = albedo / max(max(albedo.r, max(albedo.g, albedo.b)), 0.06);
+    keep *= 1.0 - clamp(mix(hue, chromaG, 0.65) * uLFx[i].x * g * 0.6 * lit, 0.0, 0.97);
 
     // inner glow: only where the light is behind / grazing the surface as seen by the camera
     vec3 Hh = normalize(L + N * 0.35);
     float trans = pow(clamp(dot(V, -Hh), 0.0, 1.0), uRimPower * 0.5 + 0.5);
     vec3 thue = uLCol[i] / max(max(uLCol[i].r, max(uLCol[i].g, uLCol[i].b)), 0.001);
     float tk = 1.0 - exp(-uLFx[i].y * 1.5 * trans * edgeW * mix(att, 1.0, 0.25) * min(uLCol[i].x + uLCol[i].y + uLCol[i].z, 3.0) * 0.5);
-    add += mix(thue, thue * albedo * 1.5, 0.5) * tk * 0.85;
+    vec3 chroma = albedo / max(max(albedo.r, max(albedo.g, albedo.b)), 0.1);
+    keep *= 1.0 - clamp(mix(thue, chroma, 0.65) * tk * 0.8, 0.0, 0.97);
   }
-  gl_FragColor = vec4(col + add, 1.0);
+  col += (1.0 - clamp(col, 0.0, 1.0)) * (1.0 - keep);
+  gl_FragColor = vec4(col, 1.0);
 }`;
 
 export const LIT_VERT = COMMON_VERT;
@@ -186,14 +190,11 @@ uniform float uExposure, uContrast, uSat, uVib, uHue, uTemp, uTintC, uGamma, uVi
 varying vec2 vUv;
 
 vec3 shoulder(vec3 c) {
-  // roll-off for highlights: half hue-preserving (brightest channel), half per-channel, so glow keeps colour without muddying normal tones
+  // hue-preserving highlight roll-off on the brightest channel: strong light never bleaches to pastel/white
   float m = max(c.r, max(c.g, c.b));
-  if (m <= 0.85) return c;
-  float t = 0.85 + 0.15 * (1.0 - exp(-(m - 0.85) / 0.15));
-  vec3 hueKeep = c * (t / m);
-  vec3 over = max(c - 0.85, 0.0);
-  vec3 perCh = min(c, vec3(0.85)) + 0.15 * (1.0 - exp(-over / 0.15));
-  return mix(perCh, hueKeep, 0.6);
+  if (m <= 0.8) return c;
+  float t = 0.8 + 0.2 * (1.0 - exp(-(m - 0.8) / 0.35));
+  return c * (t / m);
 }
 
 vec3 toSrgb(vec3 c) {

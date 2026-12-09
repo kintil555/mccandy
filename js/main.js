@@ -11,16 +11,16 @@ const S = {
   view: { fov: 45, roll: 0, aspect: '16:9', bgMode: 'gradient', bg1: '#1a1230', bg2: '#4b1a5e', bgAngle: 60 },
   model: { slim: false, rotX: 0, rotY: -20, rotZ: 0, posY: 0 },
   pose: JSON.parse(JSON.stringify(POSES.Hero)),
-  ambient: { color: '#7a86ff', intensity: 0.28 },
-  wrap: 0.15,
+  ambient: { color: '#4d3fb0', intensity: 0.3 },
+  wrap: 0.05,
   glowPower: 2,
   rimPower: 3,
   viewDep: 0.6,
   shadow: { opacity: 0.7, gradient: 0.5, fade: 2.5, floor: true, floorOpacity: 0.55, color: '#05050d' },
   lights: [],
   line: { on: true, width: 3, opacity: 0.85, color: '#ffffff', tint: 0.35, auto: true, angle: 135, inner: true },
-  bloom: { strength: 0.35, threshold: 0.8, radius: 6 },
-  cc: { ...NEUTRAL_CC, contrast: 1.08, saturation: 1.15, vibrance: 0.25, vignette: 0.25 },
+  bloom: { strength: 0.2, threshold: 1.0, radius: 6 },
+  cc: { ...NEUTRAL_CC, contrast: 1.08, saturation: 1.08, vibrance: 0.15, vignette: 0.25 },
 };
 
 function newLight(type, over = {}) {
@@ -36,9 +36,9 @@ function newLight(type, over = {}) {
 }
 
 S.lights.push(
-  newLight('point', { name: 'Key', color: '#ffb35c', intensity: 2.6, distance: 12, x: -2.8, y: 3.2, z: 2.6, glow: 1.0, glowRadius: 2.2, inner: 0.9, shadow: true }),
-  newLight('point', { name: 'Rim', color: '#2de2e6', intensity: 2.4, distance: 10, x: 3, y: 2, z: -2.2, glow: 0.3, inner: 2.2 }),
-  newLight('point', { name: 'Fill', color: '#ff3d8b', intensity: 1, distance: 10, x: 2.5, y: 0.6, z: 3.2, glow: 0, inner: 0.4 }),
+  newLight('point', { name: 'Key', color: '#fff0dc', intensity: 1.8, distance: 12, x: -2.8, y: 3.2, z: 2.6, glow: 1.0, glowRadius: 2.2, inner: 0.9, shadow: true }),
+  newLight('point', { name: 'Rim', color: '#2de2e6', intensity: 1.6, distance: 10, x: 3, y: 2, z: -2.2, glow: 0.3, inner: 2.2 }),
+  newLight('point', { name: 'Fill', color: '#9a7bff', intensity: 0.6, distance: 10, x: 2.5, y: 0.6, z: 3.2, glow: 0, inner: 0.4 }),
 );
 
 /* ---------------- boot ---------------- */

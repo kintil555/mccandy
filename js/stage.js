@@ -357,11 +357,12 @@ export class Stage {
         r.setRenderTarget(dst); r.clear(); r.render(this.blurScene, this.finalCam);
       };
       run(this.rtScene, this.rtBA, 0, 0, 0);
-      for (let i = 0; i < 2; i++) {
-        const k = rad * (1 + i * 1.8);
+      // several narrow passes (<= ~4 texel taps) = smooth wide glow without dotted/blocky streaks
+      [0.6, 1, 1.6, 2.6, 4].forEach((m) => {
+        const k = Math.min((rad / 6) * m * 1.2, 6);
         run(this.rtBA, this.rtBB, 1, k, 0);
         run(this.rtBB, this.rtBA, 1, 0, k);
-      }
+      });
     }
 
     // 4) composite + line highlights + colour correction
