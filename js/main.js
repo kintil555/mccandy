@@ -519,7 +519,7 @@ canvas.addEventListener('pointerup', (e) => {
   down = null;
   if (moved > 4) return;
   const r = canvas.getBoundingClientRect();
-  const hit = stage.pick(((e.clientX - r.left) / r.width) * 2 - 1, -(((e.clientY - r.top) / r.height) * 2 - 1));
+  const hit = stage.pick(((e.clientX - r.left) / r.width) * 2 - 1, -(((e.clientY - r.top) / r.height) * 2 - 1), e.shiftKey);
   selectObj(hit);
 });
 window.addEventListener('keydown', (e) => {

@@ -175,6 +175,12 @@ export class Stage {
     this.tc.addEventListener('dragging-changed', (e) => { this.controls.enabled = !e.value; });
     this.tc.addEventListener('objectChange', () => this.gizmoChanged());
     this.tc.addEventListener('change', () => this.invalidate());
+    this.hullMat = new THREE.ShaderMaterial({
+      uniforms: { uW: { value: 0.03 }, uCol: { value: new THREE.Color(1.0, 0.7, 0.28) } },
+      vertexShader: 'uniform float uW; void main(){ vec4 wp = modelMatrix * vec4(position, 1.0); wp.xyz += normalize(mat3(modelMatrix) * normalize(position)) * uW; gl_Position = projectionMatrix * viewMatrix * wp; }',
+      fragmentShader: 'uniform vec3 uCol; void main(){ gl_FragColor = vec4(uCol, 1.0); }',
+      side: THREE.BackSide, transparent: false,
+    });
     this.proxy = new THREE.Object3D();
     this.ov.add(this.proxy);
     const hitMat = new THREE.MeshBasicMaterial({ visible: false });
@@ -239,8 +245,8 @@ export class Stage {
     this.syncProxy();
     if (!sel) this.tc.detach();
     else {
-      this.tc.attach(sel.kind === 'model' ? this.player.root : this.proxy);
-      this.tc.setMode(sel.kind === 'model' ? this.gizmoMode : 'translate');
+      this.tc.attach(sel.kind === 'model' ? this.player.root : sel.kind === 'part' ? this.player.parts[sel.key] : this.proxy);
+      this.tc.setMode(sel.kind === 'model' ? this.gizmoMode : sel.kind === 'part' ? 'rotate' : 'translate');
     }
     this.invalidate();
   }
@@ -254,6 +260,7 @@ export class Stage {
   syncProxy() {
     const s = this.sel, S = this.S;
     if (!s || this.tc.dragging) return;
+    if (s.kind === 'part' && this.tc.object !== this.player.parts[s.key]) this.tc.attach(this.player.parts[s.key]);
     if (s.kind === 'light') {
       const l = S.lights.find((o) => o.id === s.id);
       if (!l) { this.select(null); return; }
@@ -272,7 +279,10 @@ export class Stage {
       if (l) { l.x = f(o.position.x); l.y = f(o.position.y); l.z = f(o.position.z); }
     } else if (s.kind === 'cam') { S.cam.x = f(o.position.x); S.cam.y = f(o.position.y); S.cam.z = f(o.position.z); }
     else if (s.kind === 'target') { S.cam.tx = f(o.position.x); S.cam.ty = f(o.position.y); S.cam.tz = f(o.position.z); }
-    else {
+    else if (s.kind === 'part') {
+      const D = THREE.MathUtils.radToDeg;
+      S.pose[s.key] = [f(wrap180(D(o.rotation.x))), f(wrap180(D(o.rotation.y))), f(wrap180(D(o.rotation.z)))];
+    } else {
       const D = THREE.MathUtils.radToDeg, m = S.model;
       m.posX = f(o.position.x); m.posY = f(o.position.y); m.posZ = f(o.position.z);
       m.rotX = f(wrap180(D(o.rotation.x))); m.rotY = f(wrap180(D(o.rotation.y))); m.rotZ = f(wrap180(D(o.rotation.z)));
@@ -282,8 +292,9 @@ export class Stage {
   }
 
   /** click selection: model parts, and (free view only) the camera + its aim point */
-  pick(ndcX, ndcY) {
+  pick(ndcX, ndcY, whole = false) {
     const S = this.S, rc = new THREE.Raycaster();
+    rc.layers.enable(1);
     this.applyProj(this.camera);
     rc.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
     const hits = [];
@@ -297,12 +308,44 @@ export class Stage {
       });
     }
     const ph = rc.intersectObject(this.player.root, true)[0];
-    if (ph) hits.push({ d: ph.distance, sel: { kind: 'model' } });
+    if (ph) {
+      let key = null;
+      for (let o = ph.object; o && !key; o = o.parent) key = Object.keys(this.player.parts).find((k) => this.player.parts[k] === o) || null;
+      hits.push({ d: ph.distance, sel: whole || !key ? { kind: 'model' } : { kind: 'part', key } });
+    }
     hits.sort((a, b) => a.d - b.d);
     return hits.length ? hits[0].sel : null;
   }
 
+  /** selection outline: depth-only copy + back-face hull pushed outward (only the rim stays visible) */
+  updateOutline() {
+    const s = this.sel;
+    const want = s && (s.kind === 'model' || s.kind === 'part') ? s : null;
+    const key = want ? `${want.kind}:${want.key || ''}:${this.player.meshes[0].id}` : '';
+    if (key !== this._olKey) {
+      this._olKey = key;
+      if (this.outline) { this.ov.remove(this.outline); }
+      this.outline = null;
+      if (want) {
+        const src = want.kind === 'model' ? this.player.meshes : this.player.meshes.filter((m) => m.parent === this.player.parts[want.key]);
+        this.outline = new THREE.Group();
+        this._olSrc = src;
+        this._olMeshes = [];
+        src.forEach((m) => {
+          const d = new THREE.Mesh(m.geometry, new THREE.MeshBasicMaterial({ colorWrite: false }));
+          const h = new THREE.Mesh(m.geometry, this.hullMat);
+          d.renderOrder = 1; h.renderOrder = 2;
+          [d, h].forEach((o) => { o.matrixAutoUpdate = false; o.frustumCulled = false; this.outline.add(o); });
+          this._olMeshes.push([m, d, h]);
+        });
+        this.ov.add(this.outline);
+      }
+    }
+    if (this.outline) this._olMeshes.forEach(([m, d, h]) => { d.matrix.copy(m.matrixWorld); h.matrix.copy(m.matrixWorld); });
+  }
+
   updateOverlay() {
+    this.updateOutline();
     const S = this.S, free = S.view.mode === 'free';
     [this.camLines, this.tgtLines].forEach((o) => { o.visible = free; });
     if (!free) return;
