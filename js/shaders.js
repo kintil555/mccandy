@@ -1,11 +1,14 @@
 export const MAXL = 6;
 
 const COMMON_VERT = /* glsl */ `
+attribute vec2 faceUv;
 varying vec3 vWorldPos;
 varying vec3 vN;
 varying vec2 vUv;
+varying vec2 vFace;
 varying float vDepth;
 void main() {
+  vFace = faceUv;
   vec4 wp = modelMatrix * vec4(position, 1.0);
   vWorldPos = wp.xyz;
   vN = normalize(mat3(modelMatrix) * normal);
@@ -54,6 +57,7 @@ uniform vec3 uAmbient;
 uniform float uWrap;
 uniform float uGlowPower;
 uniform float uRimPower;
+uniform float uViewDep;
 uniform float uShadowOpacity;
 uniform int uCount;
 uniform int uShadowIdx;
@@ -65,6 +69,7 @@ uniform vec3 uLFx[MAXL];   // gradient glow, inner glow, unused
 varying vec3 vWorldPos;
 varying vec3 vN;
 varying vec2 vUv;
+varying vec2 vFace;
 ${SHADOW_GLSL}
 void main() {
   vec4 tex = texture2D(uMap, vUv);
@@ -76,7 +81,9 @@ void main() {
 
   vec3 col = albedo * uAmbient;
   vec3 add = vec3(0.0);
-  float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), uRimPower);
+  // inner glow: stable face-edge glow (camera independent) blended with optional view-dependent rim
+  float fe = 1.0 - 2.0 * min(min(vFace.x, 1.0 - vFace.x), min(vFace.y, 1.0 - vFace.y));
+  float fres = mix(0.45 * pow(clamp(fe, 0.0, 1.0), uRimPower * 2.0 + 2.0), pow(1.0 - clamp(dot(N, V), 0.0, 1.0), uRimPower), uViewDep);
 
   float sh = 0.0;
   bool haveSh = (uShadowIdx >= 0) && uShadowOn > 0.5;

@@ -56,6 +56,7 @@ export class Stage {
       uWrap: { value: 0 },
       uGlowPower: { value: 2 },
       uRimPower: { value: 3 },
+      uViewDep: { value: 0 },
       uShadowOpacity: { value: 0.75 },
       uCount: { value: 0 },
       uShadowIdx: { value: -1 },
@@ -226,6 +227,7 @@ export class Stage {
     U.uWrap.value = S.wrap;
     U.uGlowPower.value = S.glowPower;
     U.uRimPower.value = S.rimPower;
+    U.uViewDep.value = S.viewDep;
     U.uShadowOpacity.value = S.shadow.opacity;
     U.uShadowGrad.value = S.shadow.gradient;
     U.uShadowFade.value = S.shadow.fade;

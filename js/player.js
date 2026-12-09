@@ -143,7 +143,7 @@ function boxGeometry(size, uv, inflate) {
     left: [u + d + w, v + d, d, h], back: [u + 2 * d + w, v + d, w, h],
   };
   const hx = (w / 2 + inflate) * PX, hy = (h / 2 + inflate) * PX, hz = (d / 2 + inflate) * PX;
-  const pos = [], nor = [], uvs = [], idx = [];
+  const pos = [], nor = [], uvs = [], idx = [], fuv = [];
   FACES.forEach((f, fi) => {
     const [rx, ry, rw, rh] = rects[f.r];
     const quad = [[rx, ry + rh], [rx + rw, ry + rh], [rx + rw, ry], [rx, ry]];
@@ -151,6 +151,7 @@ function boxGeometry(size, uv, inflate) {
       pos.push(c[0] * hx, c[1] * hy, c[2] * hz);
       nor.push(...f.n);
       uvs.push(quad[i][0] / TEX, 1 - quad[i][1] / TEX);
+      fuv.push(i === 1 || i === 2 ? 1 : 0, i >= 2 ? 1 : 0);
     });
     const o = fi * 4;
     idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
@@ -159,6 +160,7 @@ function boxGeometry(size, uv, inflate) {
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('faceUv', new THREE.Float32BufferAttribute(fuv, 2));
   geo.setIndex(idx);
   return geo;
 }

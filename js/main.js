@@ -15,6 +15,7 @@ const S = {
   wrap: 0.15,
   glowPower: 2,
   rimPower: 3,
+  viewDep: 0,
   shadow: { opacity: 0.7, gradient: 0.5, fade: 2.5, floor: true, floorOpacity: 0.55, color: '#05050d' },
   lights: [],
   line: { on: true, width: 3, opacity: 0.85, color: '#ffffff', tint: 0.35, auto: true, angle: 135, inner: true },
@@ -351,6 +352,7 @@ stage.onFrame = (ls) => { lastScreen = ls; paintHandles(); };
   const gl = section(p, 'Glow shaping', true);
   slider(gl, 'Gradient falloff', S, 'glowPower', 0.5, 6, 0.05);
   slider(gl, 'Inner glow width', S, 'rimPower', 0.5, 8, 0.05);
+  slider(gl, 'Reflection (view rim)', S, 'viewDep', 0, 1, 0.01);
   gl.append(el('p', 'sub', 'Strength is set per light (Lights tab): gradient glow brightens surfaces near the light; inner glow rims the model in the light color.'));
 
   const bl = section(p, 'Bloom', true);
@@ -435,7 +437,7 @@ presetFile.addEventListener('change', async () => {
   try {
     const d = JSON.parse(await f.text());
     ['view', 'model', 'ambient', 'shadow', 'line', 'cc', 'bloom'].forEach((k) => { if (d[k]) Object.assign(S[k], d[k]); });
-    ['wrap', 'glowPower', 'rimPower'].forEach((k) => { if (typeof d[k] === 'number') S[k] = d[k]; });
+    ['wrap', 'glowPower', 'rimPower', 'viewDep'].forEach((k) => { if (typeof d[k] === 'number') S[k] = d[k]; });
     if (d.pose) Object.keys(S.pose).forEach((k) => { if (d.pose[k]) d.pose[k].forEach((v, i) => { S.pose[k][i] = v; }); });
     if (Array.isArray(d.lights)) {
       S.lights = d.lights.slice(0, MAXL).map((l) => newLight(l.type in { point: 1, spot: 1, dir: 1 } ? l.type : 'point', l));
