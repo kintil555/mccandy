@@ -315,6 +315,7 @@ void main() {
 
   // gradient glow = soft airbrush layer, screen-blended and tinted by the surface colour (like the paint-app workflow)
   vec3 gKeep = vec3(1.0), bKeep = vec3(1.0);
+  vec3 pGl = vec3(0.0); float aGl = 0.0;   // background glow as premultiplied 'over' layer (transparent export)
   for (int i = 0; i < MAXL; i++) {
     if (i >= uGN) break;
     float g = airbrush(i, vUv);
@@ -323,6 +324,9 @@ void main() {
     vec3 tint = uGC[i] * mix(vec3(1.0), c / max(m, 0.08), 0.55);
     gKeep *= 1.0 - clamp(tint * g * (0.35 + 0.65 * sqrt(m)) * 0.7, 0.0, 0.95);
     bKeep *= 1.0 - clamp(uGC[i] * g * uGBg * 0.6, 0.0, 0.95);
+    float k = clamp(g * uGBg * 0.6, 0.0, 0.95);
+    pGl = pGl * (1.0 - k) + uGC[i] * k;
+    aGl = aGl + (1.0 - aGl) * k;
   }
   c = 1.0 - (1.0 - c) * gKeep;
 
@@ -342,7 +346,9 @@ void main() {
 
   vec4 outc;
   if (uBgMode < 0.5) {
-    outc = vec4(grade(c, vUv) * a, a);
+    vec3 gc = aGl > 0.001 ? pGl / aGl : vec3(0.0);
+    float ga = aGl * (1.0 - a);
+    outc = vec4(grade(c, vUv) * a + grade(gc, vUv) * ga, a + ga);
   } else {
     vec3 bg = uBg1;
     if (uBgMode > 1.5) {

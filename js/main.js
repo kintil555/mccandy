@@ -467,10 +467,10 @@ expBtn.addEventListener('click', async () => {
   try {
     const w = +$('#expw').value;
     const h = Math.round(w / aspectOf());
-    const blob = await stage.exportPNG(w, h);
+    const blob = await stage.exportPNG(w, h, $('#exptrans').checked);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `mccandy-${w}x${h}-${Date.now()}.png`;
+    a.download = `mccandy-${w}x${h}${$('#exptrans').checked || S.view.bgMode === 'transparent' ? '-alpha' : ''}-${Date.now()}.png`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   } finally {

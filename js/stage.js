@@ -504,7 +504,7 @@ export class Stage {
     FU.uLineColor.value.copy(srgb(ln.color));
     // background
     const v = S.view;
-    FU.uBgMode.value = { transparent: 0, solid: 1, gradient: 2 }[v.bgMode];
+    FU.uBgMode.value = this._expTrans ? 0 : { transparent: 0, solid: 1, gradient: 2 }[v.bgMode];
     FU.uBg1.value.copy(srgb(v.bg1));
     FU.uBg2.value.copy(srgb(v.bg2));
     FU.uBgAngle.value = THREE.MathUtils.degToRad(v.bgAngle);
@@ -643,18 +643,23 @@ export class Stage {
     if (this.onFrame) this.onFrame(this.lightScreen);
   }
 
-  async exportPNG(W, H) {
+  /** @param {boolean} transparent force an alpha-channel background for this export only (preview bg setting untouched) */
+  async exportPNG(W, H, transparent = false) {
     const max = this.renderer.capabilities.maxTextureSize;
     W = Math.min(W, max); H = Math.min(H, max);
     const prev = { ...this.size };
     this._exp = true;
-    this.setSize(W, H);
-    this.dirty = false;
-    this.render();
-    const blob = await new Promise((res) => this.canvas.toBlob(res, 'image/png'));
-    this._exp = false;
-    this.setSize(prev.w, prev.h);
-    return blob;
+    this._expTrans = !!transparent;
+    try {
+      this.setSize(W, H);
+      this.dirty = false;
+      this.render();
+      return await new Promise((res) => this.canvas.toBlob(res, 'image/png'));
+    } finally {
+      this._exp = false;
+      this._expTrans = false;
+      this.setSize(prev.w, prev.h);
+    }
   }
 
   presetPose(name) { return JSON.parse(JSON.stringify(POSES[name])); }

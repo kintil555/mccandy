@@ -12,7 +12,7 @@ Browser-based Minecraft thumbnail renderer (three.js, no build step).
 - Line highlights: additive edge lines on the side facing the light, inner edges, tint
 - Hard (unblurred) shadows: opacity, distance gradient, floor catcher
 - Color correction: exposure, contrast, saturation, vibrance, hue, temperature, tint, gamma, vignette
-- PNG export (transparent or background), up to 3840 px wide
+- PNG export up to 3840 px wide; "Transparent" checkbox exports an alpha background (glow kept as soft alpha) without changing the preview background
 
 ## Phase 2 (done: bloom, save/load preset JSON, closer default camera)
 ## Next

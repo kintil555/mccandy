@@ -118,3 +118,6 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 
 .vt.on { border-color: var(--cyan); color: var(--cyan); }
 .vt[hidden] { display: none; }
 .vsep { width: 1px; height: 18px; background: var(--line); margin: 0 2px; }
+
+.sel.chk { flex-direction: row; align-items: center; gap: var(--s2); cursor: pointer; }
+.sel.chk input { margin: 0; accent-color: var(--cyan); }
