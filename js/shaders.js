@@ -79,11 +79,16 @@ void main() {
   if (!gl_FrontFacing) N = -N;
   vec3 V = normalize(cameraPosition - vWorldPos);
 
-  vec3 col = albedo * uAmbient;
+  float al = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+  // saturated albedo: shadow side / subsurface keep rich hue instead of going grey (Blender look)
+  vec3 satA = max(mix(vec3(al), albedo, 1.25), 0.0);
+  float NdV = clamp(dot(N, V), 0.0, 1.0);
+  float fres = pow(1.0 - NdV, 3.0);
+
+  // world-style hemisphere ambient: sky from above, darker bounce from below
+  vec3 col = satA * uAmbient * (0.6 + 0.4 * N.y);
   vec3 keep = vec3(1.0);   // screen-blend accumulator for glows (bounded, never bleaches)
-  // inner glow = light bleeding through the edges (subsurface/transmission feel)
-  float fe = 1.0 - 2.0 * min(min(vFace.x, 1.0 - vFace.x), min(vFace.y, 1.0 - vFace.y));
-  float edgeW = pow(clamp(fe, 0.0, 1.0), 1.0 + uViewDep * 5.0);
+  const float ROUGH = 0.55;
 
   float sh = 0.0;
   bool haveSh = (uShadowIdx >= 0) && uShadowOn > 0.5;
@@ -98,45 +103,67 @@ void main() {
     float cone = 1.0;
     if (type != 2 && dist > 0.0) {
       float r = d / dist;
-      att = pow(clamp(1.0 - r * r * r * r, 0.0, 1.0), 2.0);
+      float win = pow(clamp(1.0 - r * r * r * r, 0.0, 1.0), 2.0);
+      att = win * 1.15 / (1.0 + 1.5 * r * r);   // soft inverse-square inside a smooth range window
     }
     if (type == 1) cone = smoothstep(uLPar[i].z, uLPar[i].w, dot(-L, uLDir[i]));
     att *= cone;
 
     float raw = dot(N, L);
     float ndl = clamp((raw + uWrap) / (1.0 + uWrap), 0.0, 1.0);
+    ndl = mix(ndl, ndl * ndl * (3.0 - 2.0 * ndl), 0.5);
     float lit = 1.0;
     if (haveSh && i == uShadowIdx) {
       if (sh == 0.0) sh = shadowAmount(vWorldPos, N, raw);
       lit = 1.0 - uShadowOpacity * sh;
     }
-    // diffuse: light colour only tints the surface by 'tint' (0 = neutral white light, 1 = fully coloured)
     float lmax = max(uLCol[i].r, max(uLCol[i].g, uLCol[i].b));
     vec3 dcol = mix(vec3(lmax), uLCol[i], uLFx[i].w);
-    col += albedo * dcol * ndl * att * lit;
+    vec3 hue = uLCol[i] / max(lmax, 0.001);
+    vec3 lc = dcol * att * lit;
 
-    // gradient glow: soft airbrush gradient. Brightest where the light hits closest, fading out over glow radius
+    // diffuse
+    col += albedo * lc * ndl;
+
+    // GGX specular (Principled BSDF, F0 0.04, roughness 0.55): soft sheen on faces turned toward the light
+    float NdL = clamp(raw, 0.0, 1.0);
+    if (NdL > 0.0) {
+      vec3 H = normalize(L + V);
+      float NdH = clamp(dot(N, H), 0.0, 1.0);
+      float VdH = clamp(dot(V, H), 0.0, 1.0);
+      float a2 = pow(ROUGH, 4.0);
+      float dd = NdH * NdH * (a2 - 1.0) + 1.0;
+      float D = a2 / (3.14159 * dd * dd);
+      float k = (ROUGH + 1.0) * (ROUGH + 1.0) / 8.0;
+      float G = (NdL / (NdL * (1.0 - k) + k)) * (NdV / (NdV * (1.0 - k) + k));
+      float F = 0.04 + 0.96 * pow(1.0 - VdH, 5.0);
+      col += min(D * G * F / max(4.0 * NdV, 0.05), 1.5) * lc * 0.5;
+    }
+
+    // gradient glow: soft airbrush gradient, brightest where the light is closest, fading over glow radius
     float dc = length(uLPos[i] - vec3(0.0, 1.0, 0.0));
     float gt = clamp(1.0 - (d - max(dc - 0.9, 0.0)) / max(uLFx[i].z, 0.05), 0.0, 1.0);
     float g = pow(smoothstep(0.0, 1.0, gt), uGlowPower) * smoothstep(0.0, 0.6, raw);
     if (type == 1) g *= cone;
     if (type == 2) g = 0.0;
-    vec3 hue = uLCol[i] / max(max(uLCol[i].r, max(uLCol[i].g, uLCol[i].b)), 0.001);
-    // lighten the surface's OWN colour (tinted by the light) so dark skins glow vivid instead of going grey
     vec3 chromaG = albedo / max(max(albedo.r, max(albedo.g, albedo.b)), 0.06);
-    keep *= 1.0 - clamp(mix(hue, chromaG, 0.65) * uLFx[i].x * g * 0.6 * lit, 0.0, 0.97);
+    vec3 gc = hue * mix(vec3(1.0), chromaG, 0.5) * (0.45 + 0.55 * sqrt(clamp(al * 2.0, 0.0, 1.0)));
+    keep *= 1.0 - clamp(gc * uLFx[i].x * g * 0.5 * lit, 0.0, 0.95);
 
-    // inner glow: only where the light is behind / grazing the surface as seen by the camera
+    // subsurface (fast, additive, albedo-tinted - no screen-blend halos)
+    // 1) terminator warmth: saturated band where light turns into shadow
+    float tw = exp(-pow(raw / 0.3, 2.0)) * (1.0 - 0.5 * ndl);
+    col += satA * satA * lc * tw * uLFx[i].y * 0.2;
+    // 2) back-transmission: light behind the form bleeds through toward the camera, strongest at grazing angles
     vec3 Hh = normalize(L + N * 0.35);
     float trans = pow(clamp(dot(V, -Hh), 0.0, 1.0), uRimPower * 0.5 + 0.5);
-    vec3 thue = uLCol[i] / max(max(uLCol[i].r, max(uLCol[i].g, uLCol[i].b)), 0.001);
-    float tk = 1.0 - exp(-uLFx[i].y * 1.5 * trans * edgeW * mix(att, 1.0, 0.25) * min(uLCol[i].x + uLCol[i].y + uLCol[i].z, 3.0) * 0.5);
-    vec3 chroma = albedo / max(max(albedo.r, max(albedo.g, albedo.b)), 0.1);
-    keep *= 1.0 - clamp(mix(thue, chroma, 0.65) * tk * 0.8, 0.0, 0.97);
+    float edge = mix(1.0, fres, uViewDep);
+    col += satA * hue * min(lmax, 1.5) * att * mix(att, 1.0, 0.25) * trans * edge * uLFx[i].y * 0.4;
   }
   col += (1.0 - clamp(col, 0.0, 1.0)) * (1.0 - keep);
   gl_FragColor = vec4(col, 1.0);
 }`;
+
 
 export const LIT_VERT = COMMON_VERT;
 
