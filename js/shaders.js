@@ -1,0 +1,245 @@
+export const MAXL = 6;
+
+const COMMON_VERT = /* glsl */ `
+varying vec3 vWorldPos;
+varying vec3 vN;
+varying vec2 vUv;
+varying float vDepth;
+void main() {
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vWorldPos = wp.xyz;
+  vN = normalize(mat3(modelMatrix) * normal);
+  vUv = uv;
+  vDepth = length(cameraPosition - wp.xyz);
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}`;
+
+const SHADOW_GLSL = /* glsl */ `
+uniform sampler2D uShadowMap;
+uniform mat4 uShadowMat;
+uniform float uShadowNear;
+uniform float uShadowFar;
+uniform float uShadowOn;
+uniform float uShadowGrad;
+uniform float uShadowFade;
+
+float linDepth(float d) {
+  float z = d * 2.0 - 1.0;
+  return 2.0 * uShadowNear * uShadowFar / (uShadowFar + uShadowNear - z * (uShadowFar - uShadowNear));
+}
+
+// 1 = fully shadowed, hard edge, optional fade with distance from occluder
+float shadowAmount(vec3 wp, vec3 n, float ndl) {
+  if (uShadowOn < 0.5) return 0.0;
+  vec4 c = uShadowMat * vec4(wp + n * 0.012, 1.0);
+  if (c.w <= 0.0) return 0.0;
+  vec3 ndc = c.xyz / c.w;
+  vec2 suv = ndc.xy * 0.5 + 0.5;
+  if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0 || ndc.z > 1.0) return 0.0;
+  float occ = linDepth(texture2D(uShadowMap, suv).x);
+  float diff = c.w - occ;
+  float bias = 0.03 + 0.03 * (1.0 - clamp(ndl, 0.0, 1.0));
+  if (diff <= bias) return 0.0;
+  float fade = 1.0 - uShadowGrad * clamp((diff - bias) / max(uShadowFade, 0.001), 0.0, 1.0);
+  return fade;
+}
+`;
+
+export const LIT_FRAG = /* glsl */ `
+precision highp float;
+#define MAXL ${MAXL}
+uniform sampler2D uMap;
+uniform float uCut;
+uniform vec3 uAmbient;
+uniform float uWrap;
+uniform float uGlowPower;
+uniform float uRimPower;
+uniform float uShadowOpacity;
+uniform int uCount;
+uniform int uShadowIdx;
+uniform vec3 uLPos[MAXL];
+uniform vec3 uLCol[MAXL];
+uniform vec3 uLDir[MAXL];
+uniform vec4 uLPar[MAXL];  // type(0 point,1 spot,2 dir), distance, coneCos, innerCos
+uniform vec3 uLFx[MAXL];   // gradient glow, inner glow, unused
+varying vec3 vWorldPos;
+varying vec3 vN;
+varying vec2 vUv;
+${SHADOW_GLSL}
+void main() {
+  vec4 tex = texture2D(uMap, vUv);
+  if (uCut > 0.5) { if (tex.a < 0.5) discard; } else { tex.a = 1.0; }
+  vec3 albedo = tex.rgb;
+  vec3 N = normalize(vN);
+  if (!gl_FrontFacing) N = -N;
+  vec3 V = normalize(cameraPosition - vWorldPos);
+
+  vec3 col = albedo * uAmbient;
+  vec3 add = vec3(0.0);
+  float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), uRimPower);
+
+  float sh = 0.0;
+  bool haveSh = (uShadowIdx >= 0) && uShadowOn > 0.5;
+  for (int i = 0; i < MAXL; i++) {
+    if (i >= uCount) break;
+    int type = int(uLPar[i].x + 0.5);
+    vec3 toL = uLPos[i] - vWorldPos;
+    float d = length(toL);
+    vec3 L = (type == 2) ? -uLDir[i] : toL / max(d, 1e-4);
+    float dist = uLPar[i].y;
+    float att = 1.0;
+    float cone = 1.0;
+    if (type != 2 && dist > 0.0) {
+      float r = d / dist;
+      att = pow(clamp(1.0 - r * r * r * r, 0.0, 1.0), 2.0);
+    }
+    if (type == 1) cone = smoothstep(uLPar[i].z, uLPar[i].w, dot(-L, uLDir[i]));
+    att *= cone;
+
+    float raw = dot(N, L);
+    float ndl = clamp((raw + uWrap) / (1.0 + uWrap), 0.0, 1.0);
+    float lit = 1.0;
+    if (haveSh && i == uShadowIdx) {
+      if (sh == 0.0) sh = shadowAmount(vWorldPos, N, raw);
+      lit = 1.0 - uShadowOpacity * sh;
+    }
+    col += albedo * uLCol[i] * ndl * att * lit;
+
+    // gradient glow: brighter the closer to the light, independent of surface angle
+    float range = dist > 0.0 ? dist : 8.0;
+    float g = pow(clamp(1.0 - d / range, 0.0, 1.0), uGlowPower) * mix(0.35, 1.0, ndl);
+    if (type == 1) g *= cone;
+    if (type == 2) g = 0.0;
+    add += (albedo * 0.85 + 0.15) * uLCol[i] * uLFx[i].x * g;
+
+    // inner glow: rim lit by this light's colour, only on the side facing it
+    float facing = smoothstep(-0.25, 0.85, raw);
+    add += uLCol[i] * uLFx[i].y * fres * facing * mix(att, 1.0, 0.35) * mix(vec3(1.0), albedo, 0.35);
+  }
+  gl_FragColor = vec4(col + add, 1.0);
+}`;
+
+export const LIT_VERT = COMMON_VERT;
+
+export const ID_FRAG = /* glsl */ `
+precision highp float;
+uniform sampler2D uMap;
+uniform float uCut;
+uniform float uId;
+varying vec2 vUv;
+varying float vDepth;
+void main() {
+  if (uCut > 0.5) { if (texture2D(uMap, vUv).a < 0.5) discard; }
+  gl_FragColor = vec4(uId, 0.0, 0.0, vDepth);
+}`;
+
+export const ID_VERT = COMMON_VERT;
+
+export const FLOOR_FRAG = /* glsl */ `
+precision highp float;
+uniform vec3 uFloorColor;
+uniform float uFloorOpacity;
+uniform float uFloorRadius;
+uniform float uShadowOpacityF;
+varying vec3 vWorldPos;
+varying vec3 vN;
+${SHADOW_GLSL}
+void main() {
+  float s = shadowAmount(vWorldPos, vec3(0.0, 1.0, 0.0), 1.0);
+  float edge = 1.0 - smoothstep(uFloorRadius * 0.55, uFloorRadius, length(vWorldPos.xz));
+  float a = s * uFloorOpacity * edge;
+  gl_FragColor = vec4(uFloorColor * a, a);
+}`;
+
+export const FINAL_VERT = /* glsl */ `
+varying vec2 vUv;
+void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+
+export const FINAL_FRAG = /* glsl */ `
+precision highp float;
+uniform sampler2D uScene;
+uniform sampler2D uId;
+uniform vec2 uSize;
+// line highlights
+uniform float uLineOn, uLineW, uLineOpacity, uLineTint, uLineInner;
+uniform vec3 uLineColor;
+uniform vec2 uLineDir;
+// background
+uniform float uBgMode, uBgAngle;
+uniform vec3 uBg1, uBg2;
+// color correction
+uniform float uExposure, uContrast, uSat, uVib, uHue, uTemp, uTintC, uGamma, uVignette;
+varying vec2 vUv;
+
+vec3 toSrgb(vec3 c) {
+  c = clamp(c, 0.0, 1.0);
+  return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+}
+
+float lineAt(vec2 uv, vec2 off) {
+  vec4 ip = texture2D(uId, uv);
+  if (ip.r < 0.5) return 0.0;
+  vec4 nb = texture2D(uId, uv + off);
+  if (nb.r < 0.5) return 1.0;
+  if (uLineInner > 0.5 && abs(nb.r - ip.r) > 0.5 && nb.a > ip.a + 0.05) return 1.0;
+  return 0.0;
+}
+
+vec3 hueRot(vec3 c, float a) {
+  const mat3 toYIQ = mat3(0.299, 0.596, 0.211, 0.587, -0.274, -0.523, 0.114, -0.322, 0.312);
+  const mat3 toRGB = mat3(1.0, 1.0, 1.0, 0.956, -0.272, -1.106, 0.621, -0.647, 1.703);
+  vec3 y = toYIQ * c;
+  float cs = cos(a), sn = sin(a);
+  y.yz = vec2(y.y * cs - y.z * sn, y.y * sn + y.z * cs);
+  return toRGB * y;
+}
+
+vec3 grade(vec3 c, vec2 uv) {
+  c *= exp2(uExposure);
+  c *= vec3(1.0 + uTemp * 0.18 + uTintC * 0.06, 1.0 - uTintC * 0.16, 1.0 - uTemp * 0.18 + uTintC * 0.06);
+  c = (c - 0.5) * uContrast + 0.5;
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c = mix(vec3(l), c, uSat);
+  float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
+  c = mix(vec3(l), c, 1.0 + uVib * (1.0 - (mx - mn)));
+  c = hueRot(c, uHue);
+  c = pow(clamp(c, 0.0, 1.0), vec3(1.0 / max(uGamma, 0.01)));
+  vec2 q = (uv - 0.5) * vec2(uSize.x / uSize.y, 1.0);
+  c *= 1.0 - uVignette * smoothstep(0.35, 1.15, length(q) * 1.25);
+  return clamp(c, 0.0, 1.0);
+}
+
+void main() {
+  vec4 s = texture2D(uScene, vUv);
+  float a = clamp(s.a, 0.0, 1.0);
+  vec3 c = a > 0.001 ? s.rgb / a : vec3(0.0);
+  c = toSrgb(c);
+
+  if (uLineOn > 0.5 && a > 0.001) {
+    vec2 off = uLineDir * uLineW / uSize;
+    vec2 px = 1.0 / uSize;
+    float m = 0.0;
+    m += lineAt(vUv + px * vec2(-0.25, -0.25), off);
+    m += lineAt(vUv + px * vec2( 0.25, -0.25), off);
+    m += lineAt(vUv + px * vec2(-0.25,  0.25), off);
+    m += lineAt(vUv + px * vec2( 0.25,  0.25), off);
+    m *= 0.25;
+    vec3 hue = c / max(max(c.r, max(c.g, c.b)), 0.001);
+    c += uLineColor * mix(vec3(1.0), hue, uLineTint) * m * uLineOpacity;
+    c = clamp(c, 0.0, 1.0);
+  }
+
+  vec4 outc;
+  if (uBgMode < 0.5) {
+    outc = vec4(grade(c, vUv) * a, a);
+  } else {
+    vec3 bg = uBg1;
+    if (uBgMode > 1.5) {
+      vec2 dir = vec2(cos(uBgAngle), sin(uBgAngle));
+      float t = clamp(dot(vUv - 0.5, dir) / (abs(dir.x) + abs(dir.y)) + 0.5, 0.0, 1.0);
+      bg = mix(uBg1, uBg2, t);
+    }
+    outc = vec4(grade(mix(bg, c, a), vUv), 1.0);
+  }
+  gl_FragColor = outc;
+}`;

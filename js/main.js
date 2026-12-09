@@ -1,0 +1,435 @@
+import { Stage } from './stage.js';
+import { POSES, makeDefaultSkin } from './player.js';
+import { MAXL } from './shaders.js';
+
+/* ---------------- state ---------------- */
+
+let lid = 0;
+const NEUTRAL_CC = { exposure: 0, contrast: 1, saturation: 1, vibrance: 0, hue: 0, temp: 0, tint: 0, gamma: 1, vignette: 0 };
+
+const S = {
+  view: { fov: 35, roll: 0, aspect: '16:9', bgMode: 'gradient', bg1: '#1a1230', bg2: '#4b1a5e', bgAngle: 60 },
+  model: { slim: false, rotX: 0, rotY: -20, rotZ: 0, posY: 0 },
+  pose: JSON.parse(JSON.stringify(POSES.Hero)),
+  ambient: { color: '#7a86ff', intensity: 0.28 },
+  wrap: 0.15,
+  glowPower: 2,
+  rimPower: 3,
+  shadow: { opacity: 0.7, gradient: 0.5, fade: 2.5, floor: true, floorOpacity: 0.55, color: '#05050d' },
+  lights: [],
+  line: { on: true, width: 3, opacity: 0.85, color: '#ffffff', tint: 0.35, auto: true, angle: 135, inner: true },
+  cc: { ...NEUTRAL_CC, contrast: 1.08, saturation: 1.15, vibrance: 0.25, vignette: 0.25 },
+};
+
+function newLight(type, over = {}) {
+  const id = ++lid;
+  const a = Math.random() * Math.PI * 2;
+  const base = {
+    id, type, name: `Light ${id}`, enabled: true, shadow: false, color: '#ffffff',
+    intensity: type === 'dir' ? 1.4 : 2.2, distance: type === 'dir' ? 0 : 10,
+    x: +(Math.cos(a) * 3).toFixed(2), y: 2.5, z: +(Math.sin(a) * 3).toFixed(2),
+    glow: 0.3, inner: 0.6, cone: 35, penumbra: 0.4,
+  };
+  return { ...base, ...over };
+}
+
+S.lights.push(
+  newLight('point', { name: 'Key', color: '#ffb35c', intensity: 2.6, distance: 12, x: -2.8, y: 3.2, z: 2.6, glow: 0.55, inner: 0.9, shadow: true }),
+  newLight('point', { name: 'Rim', color: '#2de2e6', intensity: 2.4, distance: 10, x: 3, y: 2, z: -2.2, glow: 0.3, inner: 1.2 }),
+  newLight('point', { name: 'Fill', color: '#ff3d8b', intensity: 1, distance: 10, x: 2.5, y: 0.6, z: 3.2, glow: 0, inner: 0.4 }),
+);
+
+/* ---------------- boot ---------------- */
+
+const $ = (s, r = document) => r.querySelector(s);
+const canvas = $('#view');
+const stage = new Stage(canvas, S);
+window.mccandy = { stage, S };
+
+/* ---------------- tiny ui kit ---------------- */
+
+const el = (tag, cls, text) => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = text;
+  return n;
+};
+const decimals = (step) => (String(step).split('.')[1] || '').length;
+const redraw = () => stage.invalidate();
+
+const regs = [];   // static controls
+let lregs = [];    // light-card controls (rebuilt)
+const refreshAll = () => { regs.forEach((f) => f()); lregs.forEach((f) => f()); };
+
+function slider(parent, label, obj, key, min, max, step, list = regs, onInput) {
+  const def = obj[key];
+  const row = el('div', 'row');
+  const lb = el('label', null, label);
+  lb.title = 'Double-click to reset';
+  const inp = el('input');
+  inp.type = 'range'; inp.min = min; inp.max = max; inp.step = step; inp.value = obj[key];
+  inp.setAttribute('aria-label', label);
+  const out = el('output');
+  const upd = () => { inp.value = obj[key]; out.textContent = (+obj[key]).toFixed(decimals(step)); };
+  inp.addEventListener('input', () => { obj[key] = +inp.value; upd(); if (onInput) onInput(); redraw(); });
+  lb.addEventListener('dblclick', () => { obj[key] = def; upd(); if (onInput) onInput(); redraw(); });
+  row.append(lb, inp, out);
+  parent.append(row);
+  list.push(upd);
+  upd();
+}
+
+function colorPick(parent, label, obj, key, list = regs, onInput) {
+  const row = el('div', 'row plain');
+  const lb = el('label', null, label);
+  const inp = el('input');
+  inp.type = 'color'; inp.value = obj[key];
+  inp.setAttribute('aria-label', label);
+  inp.addEventListener('input', () => { obj[key] = inp.value; if (onInput) onInput(); redraw(); });
+  row.append(lb, inp);
+  parent.append(row);
+  list.push(() => { inp.value = obj[key]; });
+}
+
+function check(parent, label, obj, key, list = regs, onChange) {
+  const lb = el('label', 'check');
+  const inp = el('input');
+  inp.type = 'checkbox'; inp.checked = !!obj[key];
+  inp.addEventListener('change', () => { obj[key] = inp.checked; if (onChange) onChange(); redraw(); });
+  lb.append(inp, document.createTextNode(label));
+  parent.append(lb);
+  list.push(() => { inp.checked = !!obj[key]; });
+}
+
+function section(parent, title, open = false) {
+  const d = el('details', 'sec');
+  d.open = open;
+  d.append(el('summary', null, title));
+  const body = el('div', 'body');
+  d.append(body);
+  parent.append(d);
+  return body;
+}
+
+const page = (n) => $(`.page[data-page="${n}"]`);
+
+/* ---------------- MODEL page ---------------- */
+
+(function buildModel() {
+  const p = page('model');
+
+  const sk = section(p, 'Skin', true);
+  const btns = el('div', 'btns');
+  const up = el('label', 'btn small', 'Upload skin…');
+  up.style.cursor = 'pointer';
+  const file = el('input');
+  file.type = 'file'; file.accept = 'image/png';
+  up.append(file);
+  const reset = el('button', 'btn small', 'Default skin');
+  btns.append(up, reset);
+  sk.append(btns);
+  check(sk, 'Slim arms (3px)', S.model, 'slim');
+  sk.append(el('p', 'sub', 'PNG 64×64 or legacy 64×32. Slim arms are auto-detected on upload.'));
+
+  const loadFile = (f) => {
+    if (!f) return;
+    const url = URL.createObjectURL(f);
+    const img = new Image();
+    img.onload = () => {
+      S.model.slim = stage.setSkinImage(img);
+      URL.revokeObjectURL(url);
+      refreshAll(); redraw();
+    };
+    img.onerror = () => URL.revokeObjectURL(url);
+    img.src = url;
+  };
+  file.addEventListener('change', () => { loadFile(file.files[0]); file.value = ''; });
+  reset.addEventListener('click', () => { S.model.slim = stage.setSkinImage(makeDefaultSkin()); refreshAll(); redraw(); });
+
+  const st = $('#stage');
+  ['dragenter', 'dragover'].forEach((ev) => st.addEventListener(ev, (e) => { e.preventDefault(); st.classList.add('drop'); }));
+  ['dragleave', 'drop'].forEach((ev) => st.addEventListener(ev, (e) => { e.preventDefault(); st.classList.remove('drop'); }));
+  st.addEventListener('drop', (e) => loadFile(e.dataTransfer.files[0]));
+
+  const po = section(p, 'Pose', true);
+  const pb = el('div', 'btns');
+  Object.keys(POSES).forEach((name) => {
+    const b = el('button', 'btn small', name);
+    b.addEventListener('click', () => {
+      const np = stage.presetPose(name);
+      Object.keys(np).forEach((k) => { np[k].forEach((v, i) => { S.pose[k][i] = v; }); });
+      refreshAll(); redraw();
+    });
+    pb.append(b);
+  });
+  po.append(pb);
+  const names = { head: 'Head', body: 'Body', armR: 'Right arm', armL: 'Left arm', legR: 'Right leg', legL: 'Left leg' };
+  Object.keys(names).forEach((k) => {
+    const d = section(po, names[k]);
+    slider(d, 'Pitch', S.pose[k], 0, -180, 180, 1);
+    slider(d, 'Turn', S.pose[k], 1, -180, 180, 1);
+    slider(d, 'Roll', S.pose[k], 2, -180, 180, 1);
+  });
+
+  const tr = section(p, 'Transform');
+  slider(tr, 'Turn', S.model, 'rotY', -180, 180, 1);
+  slider(tr, 'Tilt', S.model, 'rotX', -90, 90, 1);
+  slider(tr, 'Lean', S.model, 'rotZ', -90, 90, 1);
+  slider(tr, 'Lift', S.model, 'posY', -1, 2, 0.01);
+
+  const cm = section(p, 'Camera');
+  slider(cm, 'Field of view', S.view, 'fov', 10, 90, 1);
+  slider(cm, 'Dutch roll', S.view, 'roll', -45, 45, 0.5);
+  const rv = el('button', 'btn small', 'Reset view');
+  rv.addEventListener('click', () => {
+    stage.camera.position.set(1.7, 1.5, 3.7);
+    stage.controls.target.set(0, 1, 0);
+    stage.controls.update();
+    redraw();
+  });
+  cm.append(rv);
+
+  const bg = section(p, 'Background');
+  const row = el('div', 'row plain');
+  row.append(el('label', null, 'Mode'));
+  const sel = el('select');
+  [['transparent', 'Transparent'], ['solid', 'Solid'], ['gradient', 'Gradient']].forEach(([v, t]) => {
+    const o = el('option', null, t); o.value = v; sel.append(o);
+  });
+  sel.value = S.view.bgMode;
+  sel.addEventListener('change', () => { S.view.bgMode = sel.value; redraw(); });
+  row.append(sel);
+  bg.append(row);
+  colorPick(bg, 'Color A', S.view, 'bg1');
+  colorPick(bg, 'Color B', S.view, 'bg2');
+  slider(bg, 'Gradient angle', S.view, 'bgAngle', 0, 360, 1);
+  regs.push(() => { sel.value = S.view.bgMode; });
+})();
+
+/* ---------------- LIGHTS page ---------------- */
+
+let selId = null;
+const lightsPage = page('lights');
+const addBar = el('div', 'btns');
+addBar.style.marginBottom = '12px';
+const addBtns = [['point', '+ Point'], ['spot', '+ Spot'], ['dir', '+ Sun']].map(([t, label]) => {
+  const b = el('button', 'btn small', label);
+  b.addEventListener('click', () => {
+    if (S.lights.length >= MAXL) return;
+    const l = newLight(t);
+    S.lights.push(l);
+    selId = l.id;
+    renderLights(); redraw();
+  });
+  addBar.append(b);
+  return b;
+});
+const lightList = el('div');
+lightsPage.append(addBar, lightList);
+
+const ambBody = section(lightsPage, 'Ambient & softness', false);
+colorPick(ambBody, 'Ambient color', S.ambient, 'color');
+slider(ambBody, 'Ambient', S.ambient, 'intensity', 0, 2, 0.01);
+slider(ambBody, 'Wrap softness', S, 'wrap', 0, 1, 0.01);
+
+function renderLights() {
+  lregs = [];
+  lightList.textContent = '';
+  addBtns.forEach((b) => { b.disabled = S.lights.length >= MAXL; });
+  S.lights.forEach((l) => {
+    const d = el('details', 'light');
+    d.dataset.id = l.id;
+    d.open = l.id === selId;
+    d.classList.toggle('sel', l.id === selId);
+    const sum = el('summary');
+    const sw = el('span', 'sw');
+    sw.style.background = l.color;
+    sum.append(sw, el('span', 'nm', l.name), el('span', 'ty', { point: 'Point', spot: 'Spot', dir: 'Sun' }[l.type]));
+    d.append(sum);
+    d.addEventListener('toggle', () => { if (d.open) { selId = l.id; markSel(); } });
+    const body = el('div', 'body');
+    d.append(body);
+
+    colorPick(body, 'Color', l, 'color', lregs, () => { sw.style.background = l.color; paintHandles(); });
+    slider(body, 'Intensity', l, 'intensity', 0, 10, 0.05, lregs);
+    if (l.type !== 'dir') slider(body, 'Distance', l, 'distance', 0, 30, 0.5, lregs);
+    slider(body, 'X', l, 'x', -8, 8, 0.05, lregs);
+    slider(body, 'Y', l, 'y', -4, 8, 0.05, lregs);
+    slider(body, 'Z', l, 'z', -8, 8, 0.05, lregs);
+    if (l.type !== 'dir') slider(body, 'Gradient glow', l, 'glow', 0, 2, 0.05, lregs);
+    slider(body, 'Inner glow', l, 'inner', 0, 3, 0.05, lregs);
+    if (l.type === 'spot') {
+      slider(body, 'Cone angle', l, 'cone', 5, 80, 1, lregs);
+      slider(body, 'Penumbra', l, 'penumbra', 0, 1, 0.01, lregs);
+    }
+    check(body, 'Enabled', l, 'enabled', lregs, paintHandles);
+    check(body, 'Casts the shadow', l, 'shadow', lregs, () => {
+      if (l.shadow) S.lights.forEach((o) => { if (o !== l) o.shadow = false; });
+      refreshAll();
+    });
+    const del = el('button', 'btn small', 'Delete light');
+    del.addEventListener('click', () => {
+      S.lights = S.lights.filter((o) => o !== l);
+      stage.S = S;
+      renderLights(); redraw();
+    });
+    body.append(del);
+    lightList.append(d);
+  });
+  markSel();
+}
+
+function markSel() {
+  lightList.querySelectorAll('.light').forEach((d) => d.classList.toggle('sel', +d.dataset.id === selId));
+  paintHandles();
+}
+
+/* ---------------- light handles on the viewport ---------------- */
+
+const handlesEl = $('#handles');
+const frame = $('#frame');
+let lastScreen = [];
+
+function paintHandles() {
+  const ids = new Set(S.lights.map((l) => l.id));
+  [...handlesEl.children].forEach((h) => { if (!ids.has(+h.dataset.id)) h.remove(); });
+  S.lights.forEach((l) => {
+    let h = handlesEl.querySelector(`[data-id="${l.id}"]`);
+    if (!h) {
+      h = el('div', 'handle');
+      h.dataset.id = l.id;
+      h.title = 'Drag to move light';
+      h.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        h.setPointerCapture(e.pointerId);
+        selId = l.id; markSel();
+        const open = lightList.querySelector(`[data-id="${l.id}"]`);
+        if (open) open.open = true;
+      });
+      h.addEventListener('pointermove', (e) => {
+        if (!h.hasPointerCapture(e.pointerId)) return;
+        const r = frame.getBoundingClientRect();
+        stage.dragLight(l, ((e.clientX - r.left) / r.width) * 2 - 1, -(((e.clientY - r.top) / r.height) * 2 - 1));
+        refreshAll();
+      });
+      handlesEl.append(h);
+    }
+    h.style.color = l.color;
+    h.style.background = l.color;
+    h.classList.toggle('off', !l.enabled);
+    h.classList.toggle('sel', l.id === selId);
+    const s = lastScreen.find((o) => o.id === l.id);
+    if (s) {
+      h.style.left = `${s.x * 100}%`;
+      h.style.top = `${s.y * 100}%`;
+      h.style.display = s.vis ? '' : 'none';
+    }
+  });
+}
+stage.onFrame = (ls) => { lastScreen = ls; paintHandles(); };
+
+/* ---------------- STYLE page ---------------- */
+
+(function buildStyle() {
+  const p = page('style');
+
+  const ln = section(p, 'Line highlights', true);
+  check(ln, 'Enabled', S.line, 'on');
+  slider(ln, 'Width', S.line, 'width', 0.5, 12, 0.1);
+  slider(ln, 'Opacity', S.line, 'opacity', 0, 1, 0.01);
+  slider(ln, 'Color tint', S.line, 'tint', 0, 1, 0.01);
+  colorPick(ln, 'Line color', S.line, 'color');
+  check(ln, 'Follow the key light', S.line, 'auto');
+  slider(ln, 'Manual angle', S.line, 'angle', 0, 360, 1);
+  check(ln, 'Highlight inner edges (arm over body…)', S.line, 'inner');
+  ln.append(el('p', 'sub', 'Additive white line on the edges facing the light. Tint 1 = a brightened version of the underlying color.'));
+
+  const gl = section(p, 'Glow shaping', true);
+  slider(gl, 'Gradient falloff', S, 'glowPower', 0.5, 6, 0.05);
+  slider(gl, 'Inner glow width', S, 'rimPower', 0.5, 8, 0.05);
+  gl.append(el('p', 'sub', 'Strength is set per light (Lights tab): gradient glow brightens surfaces near the light; inner glow rims the model in the light color.'));
+
+  const sh = section(p, 'Shadow', true);
+  slider(sh, 'Opacity', S.shadow, 'opacity', 0, 1, 0.01);
+  slider(sh, 'Gradient', S.shadow, 'gradient', 0, 1, 0.01);
+  slider(sh, 'Fade distance', S.shadow, 'fade', 0.1, 8, 0.05);
+  check(sh, 'Floor shadow', S.shadow, 'floor');
+  slider(sh, 'Floor opacity', S.shadow, 'floorOpacity', 0, 1, 0.01);
+  colorPick(sh, 'Floor color', S.shadow, 'color');
+  sh.append(el('p', 'sub', 'Always hard-edged. Gradient fades the shadow with distance from the object casting it. Pick the shadow caster in the Lights tab.'));
+})();
+
+/* ---------------- COLOR page ---------------- */
+
+(function buildColor() {
+  const p = page('color');
+  const b = section(p, 'Color correction', true);
+  slider(b, 'Exposure', S.cc, 'exposure', -2, 2, 0.01);
+  slider(b, 'Contrast', S.cc, 'contrast', 0.5, 1.8, 0.01);
+  slider(b, 'Saturation', S.cc, 'saturation', 0, 2.5, 0.01);
+  slider(b, 'Vibrance', S.cc, 'vibrance', -1, 1.5, 0.01);
+  slider(b, 'Hue', S.cc, 'hue', -180, 180, 1);
+  slider(b, 'Temperature', S.cc, 'temp', -1, 1, 0.01);
+  slider(b, 'Tint', S.cc, 'tint', -1, 1, 0.01);
+  slider(b, 'Gamma', S.cc, 'gamma', 0.4, 2.2, 0.01);
+  slider(b, 'Vignette', S.cc, 'vignette', 0, 1, 0.01);
+  const r = el('button', 'btn small', 'Reset to neutral');
+  r.addEventListener('click', () => { Object.assign(S.cc, NEUTRAL_CC); refreshAll(); redraw(); });
+  b.append(r);
+})();
+
+/* ---------------- tabs, aspect, export ---------------- */
+
+$('#tabs').addEventListener('click', (e) => {
+  const t = e.target.closest('button[data-tab]');
+  if (!t) return;
+  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b === t));
+  document.querySelectorAll('.page').forEach((pg) => pg.classList.toggle('on', pg.dataset.page === t.dataset.tab));
+});
+
+const aspectOf = () => { const [a, b] = S.view.aspect.split(':').map(Number); return a / b; };
+const stageEl = $('#stage');
+const hintEl = $('.hint');
+
+function fit() {
+  const cs = getComputedStyle(stageEl);
+  const pad = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
+  const padV = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+  const gap = 12 + hintEl.offsetHeight;
+  const aw = Math.max(120, stageEl.clientWidth - pad);
+  const ah = Math.max(120, stageEl.clientHeight - padV - gap);
+  const ar = aspectOf();
+  let w = aw, h = aw / ar;
+  if (h > ah) { h = ah; w = h * ar; }
+  frame.style.width = `${Math.floor(w)}px`;
+  frame.style.height = `${Math.floor(h)}px`;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  stage.setSize(Math.floor(w) * dpr, Math.floor(h) * dpr);
+}
+new ResizeObserver(fit).observe(stageEl);
+$('#aspect').addEventListener('change', (e) => { S.view.aspect = e.target.value; fit(); });
+window.addEventListener('resize', fit);
+
+const expBtn = $('#export');
+expBtn.addEventListener('click', async () => {
+  expBtn.disabled = true;
+  const old = expBtn.textContent;
+  expBtn.textContent = 'Rendering…';
+  try {
+    const w = +$('#expw').value;
+    const h = Math.round(w / aspectOf());
+    const blob = await stage.exportPNG(w, h);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `mccandy-${w}x${h}-${Date.now()}.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  } finally {
+    expBtn.disabled = false;
+    expBtn.textContent = old;
+  }
+});
+
+renderLights();
+refreshAll();
+fit();
