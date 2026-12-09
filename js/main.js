@@ -5,7 +5,7 @@ import { MAXL } from './shaders.js';
 /* ---------------- state ---------------- */
 
 let lid = 0;
-const NEUTRAL_CC = { exposure: 0, contrast: 1, saturation: 1, vibrance: 0, hue: 0, temp: 0, tint: 0, gamma: 1, vignette: 0 };
+const NEUTRAL_CC = { tone: true, exposure: 0, contrast: 1, saturation: 1, vibrance: 0, hue: 0, temp: 0, tint: 0, gamma: 1, vignette: 0 };
 
 const S = {
   view: { fov: 45, roll: 0, aspect: '16:9', bgMode: 'gradient', bg1: '#1a1230', bg2: '#4b1a5e', bgAngle: 60 },
@@ -30,7 +30,7 @@ function newLight(type, over = {}) {
     id, type, name: `Light ${id}`, enabled: true, shadow: false, color: '#ffffff',
     intensity: type === 'dir' ? 1.4 : 2.2, distance: type === 'dir' ? 0 : 10,
     x: +(Math.cos(a) * 3).toFixed(2), y: 2.5, z: +(Math.sin(a) * 3).toFixed(2),
-    glow: 0.3, glowRadius: 2.5, inner: 0.6, cone: 35, penumbra: 0.4,
+    glow: 0.3, glowRadius: 2.5, tint: 0.5, inner: 0.6, cone: 35, penumbra: 0.4,
   };
   return { ...base, ...over };
 }
@@ -254,6 +254,7 @@ function renderLights() {
 
     colorPick(body, 'Color', l, 'color', lregs, () => { sw.style.background = l.color; paintHandles(); });
     slider(body, 'Intensity', l, 'intensity', 0, 10, 0.05, lregs);
+    slider(body, 'Color tint', l, 'tint', 0, 1, 0.01, lregs);
     if (l.type !== 'dir') slider(body, 'Distance', l, 'distance', 0, 30, 0.5, lregs);
     slider(body, 'X', l, 'x', -8, 8, 0.05, lregs);
     slider(body, 'Y', l, 'y', -4, 8, 0.05, lregs);
@@ -375,6 +376,7 @@ stage.onFrame = (ls) => { lastScreen = ls; paintHandles(); };
 (function buildColor() {
   const p = page('color');
   const b = section(p, 'Color correction', true);
+  check(b, 'Khronos Neutral tone mapping (keeps true colors)', S.cc, 'tone');
   slider(b, 'Exposure', S.cc, 'exposure', -2, 2, 0.01);
   slider(b, 'Contrast', S.cc, 'contrast', 0.5, 1.8, 0.01);
   slider(b, 'Saturation', S.cc, 'saturation', 0, 2.5, 0.01);

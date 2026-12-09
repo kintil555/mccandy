@@ -64,7 +64,7 @@ export class Stage {
       uLCol: { value: arr(MAXL, () => new THREE.Vector3()) },
       uLDir: { value: arr(MAXL, () => new THREE.Vector3()) },
       uLPar: { value: arr(MAXL, () => new THREE.Vector4()) },
-      uLFx: { value: arr(MAXL, () => new THREE.Vector3()) },
+      uLFx: { value: arr(MAXL, () => new THREE.Vector4()) },
       uShadowMap: { value: this.shRT.depthTexture },
       uShadowMat: { value: new THREE.Matrix4() },
       uShadowNear: { value: 0.1 },
@@ -123,7 +123,7 @@ export class Stage {
     bq.frustumCulled = false;
     this.blurScene.add(bq);
     this.FU = {
-      uBloomTex: { value: this.rtBA.texture }, uBloom: { value: 0 },
+      uBloomTex: { value: this.rtBA.texture }, uBloom: { value: 0 }, uTone: { value: 1 },
       uScene: { value: this.rtScene.texture }, uId: { value: this.rtId.texture }, uSize: { value: new THREE.Vector2(2, 2) },
       uLineOn: { value: 1 }, uLineW: { value: 3 }, uLineOpacity: { value: 1 }, uLineTint: { value: 0 }, uLineInner: { value: 1 },
       uLineColor: { value: new THREE.Vector3(1, 1, 1) }, uLineDir: { value: new THREE.Vector2(-0.7, 0.7) },
@@ -243,7 +243,7 @@ export class Stage {
       const cone = Math.cos(THREE.MathUtils.degToRad(l.cone));
       const inner = Math.max(Math.cos(THREE.MathUtils.degToRad(l.cone * (1 - l.penumbra))), cone + 0.001);
       U.uLPar.value[i].set(TYPES[l.type], l.distance, cone, inner);
-      U.uLFx.value[i].set(l.glow, l.inner, l.glowRadius);
+      U.uLFx.value[i].set(l.glow, l.inner, l.glowRadius, l.tint);
     });
 
     this.floorU.uFloorOpacity.value = S.shadow.floorOpacity;
@@ -347,6 +347,7 @@ export class Stage {
 
     // bloom: bright-pass -> separable blur x2 (half res)
     FU.uBloom.value = S.bloom.strength;
+    FU.uTone.value = S.cc.tone ? 1 : 0;
     if (S.bloom.strength > 0) {
       const bw = this.rtBA.width, bh = this.rtBA.height;
       const rad = S.bloom.radius * (this.size.h / 1080);

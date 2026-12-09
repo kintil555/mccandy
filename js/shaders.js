@@ -65,7 +65,7 @@ uniform vec3 uLPos[MAXL];
 uniform vec3 uLCol[MAXL];
 uniform vec3 uLDir[MAXL];
 uniform vec4 uLPar[MAXL];  // type(0 point,1 spot,2 dir), distance, coneCos, innerCos
-uniform vec3 uLFx[MAXL];   // gradient glow, inner glow, unused
+uniform vec4 uLFx[MAXL];   // gradient glow, inner glow, glow radius, diffuse tint
 varying vec3 vWorldPos;
 varying vec3 vN;
 varying vec2 vUv;
@@ -83,7 +83,7 @@ void main() {
   vec3 keep = vec3(1.0);   // screen-blend accumulator for glows (bounded, never bleaches)
   // inner glow = light bleeding through the edges (subsurface/transmission feel)
   float fe = 1.0 - 2.0 * min(min(vFace.x, 1.0 - vFace.x), min(vFace.y, 1.0 - vFace.y));
-  float edgeW = mix(1.0, pow(clamp(fe, 0.0, 1.0), 2.0), uViewDep);
+  float edgeW = pow(clamp(fe, 0.0, 1.0), 1.0 + uViewDep * 5.0);
 
   float sh = 0.0;
   bool haveSh = (uShadowIdx >= 0) && uShadowOn > 0.5;
@@ -110,7 +110,10 @@ void main() {
       if (sh == 0.0) sh = shadowAmount(vWorldPos, N, raw);
       lit = 1.0 - uShadowOpacity * sh;
     }
-    col += albedo * uLCol[i] * ndl * att * lit;
+    // diffuse: light colour only tints the surface by 'tint' (0 = neutral white light, 1 = fully coloured)
+    float lmax = max(uLCol[i].r, max(uLCol[i].g, uLCol[i].b));
+    vec3 dcol = mix(vec3(lmax), uLCol[i], uLFx[i].w);
+    col += albedo * dcol * ndl * att * lit;
 
     // gradient glow: soft airbrush gradient. Brightest where the light hits closest, fading out over glow radius
     float dc = length(uLPos[i] - vec3(0.0, 1.0, 0.0));
@@ -177,6 +180,7 @@ uniform sampler2D uScene;
 uniform sampler2D uId;
 uniform sampler2D uBloomTex;
 uniform float uBloom;
+uniform float uTone;
 uniform vec2 uSize;
 // line highlights
 uniform float uLineOn, uLineW, uLineOpacity, uLineTint, uLineInner;
@@ -189,12 +193,26 @@ uniform vec3 uBg1, uBg2;
 uniform float uExposure, uContrast, uSat, uVib, uHue, uTemp, uTintC, uGamma, uVignette;
 varying vec2 vUv;
 
+// Khronos PBR Neutral tone mapper (from three.js r170, MIT): 1:1 colour below ~0.76, hue-preserving highlight compression
+vec3 neutralTone(vec3 color) {
+  const float StartCompression = 0.8 - 0.04;
+  const float Desaturation = 0.15;
+  float x = min(color.r, min(color.g, color.b));
+  float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
+  color -= offset;
+  float peak = max(color.r, max(color.g, color.b));
+  if (peak < StartCompression) return color;
+  float d = 1.0 - StartCompression;
+  float newPeak = 1.0 - d * d / (peak + d - StartCompression);
+  color *= newPeak / peak;
+  float g = 1.0 - 1.0 / (Desaturation * (peak - newPeak) + 1.0);
+  return mix(color, vec3(newPeak), g);
+}
+
 vec3 shoulder(vec3 c) {
-  // hue-preserving highlight roll-off on the brightest channel: strong light never bleaches to pastel/white
-  float m = max(c.r, max(c.g, c.b));
-  if (m <= 0.8) return c;
-  float t = 0.8 + 0.2 * (1.0 - exp(-(m - 0.8) / 0.35));
-  return c * (t / m);
+  c = max(c, 0.0);
+  if (uTone > 0.5) return neutralTone(c);
+  return c;
 }
 
 vec3 toSrgb(vec3 c) {

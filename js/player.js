@@ -83,42 +83,42 @@ export function makeDefaultSkin() {
   return c;
 }
 
-/** Normalise any image to a 64x64 canvas (upgrades legacy 64x32 skins). */
+/** Normalise any image to a square canvas (64*k px; HD skins keep their resolution, legacy 64x32 is upgraded). */
 export function normaliseSkin(img) {
   const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
-  const scale = Math.max(1, w / 64);
+  const k = Math.max(1, Math.round(w / 64));
+  const S = 64 * k;
   const c = document.createElement('canvas');
-  c.width = c.height = TEX;
+  c.width = c.height = S;
   const g = c.getContext('2d', { willReadFrequently: true });
   g.imageSmoothingEnabled = false;
   if (h * 2 === w) {
-    g.drawImage(img, 0, 0, w, h, 0, 0, TEX, TEX / 2);
+    g.drawImage(img, 0, 0, w, h, 0, 0, S, S / 2);
     const flipRect = (sx, sy, rw, rh, dx, dy) => {
-      g.save(); g.translate(dx + rw, dy); g.scale(-1, 1);
-      g.drawImage(c, sx, sy, rw, rh, 0, 0, rw, rh); g.restore();
+      g.save(); g.translate((dx + rw) * k, dy * k); g.scale(-1, 1);
+      g.drawImage(c, sx * k, sy * k, rw * k, rh * k, 0, 0, rw * k, rh * k); g.restore();
     };
-    // mirror right limb → left limb, per face
     const mirrorLimb = (u, v, du, dv) => {
-      flipRect(u + 4, v, 4, 4, du + 4, dv);          // top
-      flipRect(u + 8, v, 4, 4, du + 8, dv);          // bottom
-      flipRect(u, v + 4, 4, 12, du + 8, dv + 4);     // right → left
-      flipRect(u + 4, v + 4, 4, 12, du + 4, dv + 4); // front
-      flipRect(u + 8, v + 4, 4, 12, du, dv + 4);     // left → right
-      flipRect(u + 12, v + 4, 4, 12, du + 12, dv + 4); // back
+      flipRect(u + 4, v, 4, 4, du + 4, dv);
+      flipRect(u + 8, v, 4, 4, du + 8, dv);
+      flipRect(u, v + 4, 4, 12, du + 8, dv + 4);
+      flipRect(u + 4, v + 4, 4, 12, du + 4, dv + 4);
+      flipRect(u + 8, v + 4, 4, 12, du, dv + 4);
+      flipRect(u + 12, v + 4, 4, 12, du + 12, dv + 4);
     };
     mirrorLimb(0, 16, 16, 48);
     mirrorLimb(40, 16, 32, 48);
   } else {
-    g.drawImage(img, 0, 0, w, h, 0, 0, TEX, TEX);
+    g.drawImage(img, 0, 0, w, h, 0, 0, S, S);
   }
-  void scale;
   return c;
 }
 
 export function detectSlim(canvas) {
+  const k = canvas.width / 64;
   const g = canvas.getContext('2d', { willReadFrequently: true });
-  const a1 = g.getImageData(47, 20, 1, 1).data[3];
-  const a2 = g.getImageData(39, 52, 1, 1).data[3];
+  const a1 = g.getImageData(Math.floor(47.5 * k), Math.floor(20 * k), 1, 1).data[3];
+  const a2 = g.getImageData(Math.floor(39.5 * k), Math.floor(52 * k), 1, 1).data[3];
   return a1 === 0 && a2 === 0;
 }
 
