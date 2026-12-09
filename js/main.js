@@ -536,13 +536,14 @@ tool('align', 'Camera ← view', 'Snap the render camera to this view', () => { 
 sep();
 tool('translate', 'Move', 'Move gizmo (G)', () => setGizmo('translate'));
 tool('rotate', 'Rotate', 'Rotate gizmo (R)', () => setGizmo('rotate'));
+tool('scale', 'Scale', 'Scale gizmo (S) - added .bbmodel objects only', () => setGizmo('scale'));
 sep();
 tool('grid', 'Grid', 'Floor grid (viewport only, not exported)', () => { S.view.grid = !S.view.grid; syncTools(); redraw(); });
 
 function syncTools() {
   vt.querySelectorAll('.vt').forEach((b) => {
     const id = b.dataset.id;
-    const on = { camera: S.view.mode === 'camera', free: S.view.mode === 'free', translate: stage.gizmoMode === 'translate', rotate: stage.gizmoMode === 'rotate', grid: S.view.grid }[id];
+    const on = { camera: S.view.mode === 'camera', free: S.view.mode === 'free', translate: stage.gizmoMode === 'translate', rotate: stage.gizmoMode === 'rotate', scale: stage.gizmoMode === 'scale', grid: S.view.grid }[id];
     b.classList.toggle('on', !!on);
     if (id === 'align') b.hidden = S.view.mode !== 'free';
   });
@@ -581,6 +582,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === '0' || e.code === 'Numpad0') setView(S.view.mode === 'camera' ? 'free' : 'camera');
   else if (e.key === 'g' || e.key === 'G') setGizmo('translate');
   else if (e.key === 'r' || e.key === 'R') setGizmo('rotate');
+  else if (e.key === 's' || e.key === 'S') setGizmo('scale');
   else if (e.key === 'Escape') selectObj(null);
   else return;
   e.preventDefault();

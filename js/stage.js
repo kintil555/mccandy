@@ -252,14 +252,21 @@ export class Stage {
     if (!sel) this.tc.detach();
     else {
       this.tc.attach(sel.kind === 'extra' ? sel.obj : sel.kind === 'model' ? this.player.root : sel.kind === 'part' ? this.player.parts[sel.key] : this.proxy);
-      this.tc.setMode(['model', 'part', 'extra'].includes(sel.kind) ? this.gizmoMode : 'translate');
+      this.applyGizmoMode();
     }
     this.invalidate();
   }
 
+  /** scale only applies to added .bbmodel objects; other selections fall back to move */
+  applyGizmoMode() {
+    const k = this.sel && this.sel.kind;
+    if (!['model', 'part', 'extra'].includes(k)) { this.tc.setMode('translate'); return; }
+    this.tc.setMode(this.gizmoMode === 'scale' && k !== 'extra' ? 'translate' : this.gizmoMode);
+  }
+
   setGizmoMode(m) {
     this.gizmoMode = m;
-    if (this.sel && ['model', 'part', 'extra'].includes(this.sel.kind)) this.tc.setMode(m);
+    this.applyGizmoMode();
     this.invalidate();
   }
 
