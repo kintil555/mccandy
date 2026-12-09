@@ -1,4 +1,4 @@
-import { Stage } from './stage.js';
+import { Stage, DEFAULT_CAM } from './stage.js';
 import { POSES, makeDefaultSkin } from './player.js';
 import { MAXL } from './shaders.js';
 
@@ -8,14 +8,16 @@ let lid = 0;
 const NEUTRAL_CC = { tone: true, exposure: 0, contrast: 1, saturation: 1, vibrance: 0, hue: 0, temp: 0, tint: 0, gamma: 1, vignette: 0 };
 
 const S = {
-  view: { fov: 45, roll: 0, aspect: '16:9', bgMode: 'gradient', bg1: '#1a1230', bg2: '#4b1a5e', bgAngle: 60 },
-  model: { slim: false, rotX: 0, rotY: -20, rotZ: 0, posY: 0 },
+  view: { fov: 45, roll: 0, aspect: '16:9', bgMode: 'gradient', bg1: '#1a1230', bg2: '#4b1a5e', bgAngle: 60, mode: 'camera', grid: true },
+  cam: { ...DEFAULT_CAM },
+  model: { slim: false, rotX: 0, rotY: -20, rotZ: 0, posX: 0, posY: 0, posZ: 0 },
   pose: JSON.parse(JSON.stringify(POSES.Hero)),
   ambient: { color: '#4d3fb0', intensity: 0.3 },
   wrap: 0.05,
   glowPower: 2,
   rimPower: 3,
   viewDep: 0.6,
+  glowBg: 0.6,
   shadow: { opacity: 0.7, gradient: 0.5, fade: 2.5, floor: true, floorOpacity: 0.55, color: '#05050d' },
   lights: [],
   line: { on: true, width: 3, opacity: 0.85, color: '#ffffff', tint: 0.35, auto: true, angle: 135, inner: true },
@@ -36,7 +38,7 @@ function newLight(type, over = {}) {
 }
 
 S.lights.push(
-  newLight('point', { name: 'Key', color: '#fff0dc', intensity: 1.8, distance: 12, x: -2.8, y: 3.2, z: 2.6, glow: 1.0, glowRadius: 2.2, inner: 0.9, shadow: true }),
+  newLight('point', { name: 'Key', color: '#fff0dc', intensity: 1.8, distance: 12, x: -2.8, y: 3.2, z: 2.6, glow: 1.6, glowRadius: 3.4, inner: 0.9, shadow: true }),
   newLight('point', { name: 'Rim', color: '#2de2e6', intensity: 1.6, distance: 10, x: 3, y: 2, z: -2.2, glow: 0.3, inner: 2.2 }),
   newLight('point', { name: 'Fill', color: '#9a7bff', intensity: 0.6, distance: 10, x: 2.5, y: 0.6, z: 3.2, glow: 0, inner: 0.4 }),
 );
@@ -178,17 +180,14 @@ const page = (n) => $(`.page[data-page="${n}"]`);
   slider(tr, 'Tilt', S.model, 'rotX', -90, 90, 1);
   slider(tr, 'Lean', S.model, 'rotZ', -90, 90, 1);
   slider(tr, 'Lift', S.model, 'posY', -1, 2, 0.01);
+  slider(tr, 'Move X', S.model, 'posX', -4, 4, 0.01);
+  slider(tr, 'Move Z', S.model, 'posZ', -4, 4, 0.01);
 
   const cm = section(p, 'Camera');
   slider(cm, 'Field of view', S.view, 'fov', 10, 90, 1);
   slider(cm, 'Dutch roll', S.view, 'roll', -45, 45, 0.5);
   const rv = el('button', 'btn small', 'Reset view');
-  rv.addEventListener('click', () => {
-    stage.camera.position.set(1.5, 1.55, 3.1);
-    stage.controls.target.set(0, 1, 0);
-    stage.controls.update();
-    redraw();
-  });
+  rv.addEventListener('click', () => { stage.resetCamera(); refreshAll(); redraw(); });
   cm.append(rv);
 
   const bg = section(p, 'Background');
@@ -286,6 +285,7 @@ function renderLights() {
 }
 
 function markSel() {
+  if (selId != null && S.lights.some((l) => l.id === selId)) stage.select({ kind: 'light', id: selId });
   lightList.querySelectorAll('.light').forEach((d) => d.classList.toggle('sel', +d.dataset.id === selId));
   paintHandles();
 }
@@ -309,6 +309,7 @@ function paintHandles() {
         e.preventDefault();
         h.setPointerCapture(e.pointerId);
         selId = l.id; markSel();
+        stage.select({ kind: 'light', id: l.id });
         const open = lightList.querySelector(`[data-id="${l.id}"]`);
         if (open) open.open = true;
       });
@@ -354,6 +355,7 @@ stage.onFrame = (ls) => { lastScreen = ls; paintHandles(); };
   slider(gl, 'Gradient falloff', S, 'glowPower', 0.5, 6, 0.05);
   slider(gl, 'Inner glow spread', S, 'rimPower', 0.5, 8, 0.05);
   slider(gl, 'Edge focus', S, 'viewDep', 0, 1, 0.01);
+  slider(gl, 'Background glow', S, 'glowBg', 0, 2, 0.01);
   gl.append(el('p', 'sub', 'Strength is set per light (Lights tab): gradient glow brightens surfaces near the light; inner glow bleeds the light color through edges when the light is behind or grazing.'));
 
   const bl = section(p, 'Bloom', true);
@@ -438,8 +440,8 @@ presetFile.addEventListener('change', async () => {
   if (!f) return;
   try {
     const d = JSON.parse(await f.text());
-    ['view', 'model', 'ambient', 'shadow', 'line', 'cc', 'bloom'].forEach((k) => { if (d[k]) Object.assign(S[k], d[k]); });
-    ['wrap', 'glowPower', 'rimPower', 'viewDep'].forEach((k) => { if (typeof d[k] === 'number') S[k] = d[k]; });
+    ['view', 'model', 'cam', 'ambient', 'shadow', 'line', 'cc', 'bloom'].forEach((k) => { if (d[k]) Object.assign(S[k], d[k]); });
+    ['wrap', 'glowPower', 'rimPower', 'viewDep', 'glowBg'].forEach((k) => { if (typeof d[k] === 'number') S[k] = d[k]; });
     if (d.pose) Object.keys(S.pose).forEach((k) => { if (d.pose[k]) d.pose[k].forEach((v, i) => { S.pose[k][i] = v; }); });
     if (Array.isArray(d.lights)) {
       S.lights = d.lights.slice(0, MAXL).map((l) => newLight(l.type in { point: 1, spot: 1, dir: 1 } ? l.type : 'point', l));
@@ -447,6 +449,7 @@ presetFile.addEventListener('change', async () => {
       selId = null; renderLights();
     }
     $('#aspect').value = S.view.aspect;
+    stage.setMode(S.view.mode); syncTools();
     refreshAll(); fit(); redraw();
   } catch (e) { alert('Invalid preset file'); }
 });
@@ -470,6 +473,67 @@ expBtn.addEventListener('click', async () => {
     expBtn.textContent = old;
   }
 });
+
+/* ---------------- viewport tools: camera view, gizmo, picking ---------------- */
+
+const vt = $('#vtools');
+const tool = (id, label, title, fn) => {
+  const b = el('button', 'vt', label); b.dataset.id = id; b.title = title;
+  b.addEventListener('click', fn); vt.append(b); return b;
+};
+const sep = () => vt.append(el('span', 'vsep'));
+tool('camera', 'Camera view', 'Look through the render camera (0)', () => setView('camera'));
+tool('free', 'Free view', 'Orbit freely and see the camera object (0)', () => setView('free'));
+tool('align', 'Camera ← view', 'Snap the render camera to this view', () => { stage.camToView(); syncTools(); refreshAll(); });
+sep();
+tool('translate', 'Move', 'Move gizmo (G)', () => setGizmo('translate'));
+tool('rotate', 'Rotate', 'Rotate gizmo, model only (R)', () => setGizmo('rotate'));
+sep();
+tool('grid', 'Grid', 'Floor grid (viewport only, not exported)', () => { S.view.grid = !S.view.grid; syncTools(); redraw(); });
+
+function syncTools() {
+  vt.querySelectorAll('.vt').forEach((b) => {
+    const id = b.dataset.id;
+    const on = { camera: S.view.mode === 'camera', free: S.view.mode === 'free', translate: stage.gizmoMode === 'translate', rotate: stage.gizmoMode === 'rotate', grid: S.view.grid }[id];
+    b.classList.toggle('on', !!on);
+    if (id === 'align') b.hidden = S.view.mode !== 'free';
+  });
+}
+function setView(m) { stage.setMode(m); syncTools(); redraw(); }
+function setGizmo(m) { stage.setGizmoMode(m); syncTools(); }
+stage.onGizmo = () => { refreshAll(); };
+
+const selectObj = (sel) => {
+  stage.select(sel);
+  if (sel && sel.kind === 'light') { selId = sel.id; } else { selId = null; }
+  lightList.querySelectorAll('.light').forEach((d) => d.classList.toggle('sel', +d.dataset.id === selId));
+  paintHandles();
+};
+let down = null;
+canvas.addEventListener('pointerdown', (e) => {
+  down = e.button === 0 ? { x: e.clientX, y: e.clientY, onGizmo: stage.tc.axis !== null } : null;
+});
+canvas.addEventListener('pointerup', (e) => {
+  if (!down || down.onGizmo || stage.tc.dragging) { down = null; return; }
+  const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+  down = null;
+  if (moved > 4) return;
+  const r = canvas.getBoundingClientRect();
+  const hit = stage.pick(((e.clientX - r.left) / r.width) * 2 - 1, -(((e.clientY - r.top) / r.height) * 2 - 1));
+  selectObj(hit);
+});
+window.addEventListener('keydown', (e) => {
+  const t = e.target;
+  if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || (t.tagName === 'INPUT' && !['range', 'checkbox', 'color'].includes(t.type)))) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === '0' || e.code === 'Numpad0') setView(S.view.mode === 'camera' ? 'free' : 'camera');
+  else if (e.key === 'g' || e.key === 'G') setGizmo('translate');
+  else if (e.key === 'r' || e.key === 'R') setGizmo('rotate');
+  else if (e.key === 'Escape') selectObj(null);
+  else return;
+  e.preventDefault();
+});
+syncTools();
 
 renderLights();
 refreshAll();

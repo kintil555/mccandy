@@ -1,11 +1,14 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/OrbitControls.js';
+import { TransformControls } from 'three/addons/TransformControls.js';
 import { Player, POSES, normaliseSkin, detectSlim, makeDefaultSkin } from './player.js';
 import { MAXL, LIT_VERT, LIT_FRAG, ID_VERT, ID_FRAG, FLOOR_FRAG, FINAL_VERT, FINAL_FRAG, BLUR_FRAG } from './shaders.js';
 
 const TARGET = new THREE.Vector3(0, 1, 0);
 const TYPES = { point: 0, spot: 1, dir: 2 };
 const SH_RES = 2048;
+export const DEFAULT_CAM = { x: 1.5, y: 1.55, z: 3.1, tx: 0, ty: 1, tz: 0 };
+const wrap180 = (d) => ((((d + 180) % 360) + 360) % 360) - 180;
 
 const srgb = (hex) => {
   const n = parseInt(hex.slice(1), 16);
@@ -28,14 +31,31 @@ export class Stage {
     r.setClearColor(0x000000, 0);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(S.view.fov, 16 / 9, 0.05, 100);
-    this.camera.position.set(1.5, 1.55, 3.1);
-    this.controls = new OrbitControls(this.camera, canvas);
-    this.controls.target.copy(TARGET);
+    // rcam = the scene (render) camera, vcam = free viewport camera (Blender: camera view vs. normal view)
+    this.rcam = new THREE.PerspectiveCamera(S.view.fov, 16 / 9, 0.05, 100);
+    this.vcam = new THREE.PerspectiveCamera(50, 16 / 9, 0.05, 200);
+    const c0 = S.cam;
+    this.vTarget = new THREE.Vector3(c0.tx, c0.ty, c0.tz);
+    this.vcam.position.set(c0.x, c0.y, c0.z).sub(this.vTarget).multiplyScalar(1.8).add(this.vTarget).add(new THREE.Vector3(0, 0.6, 0));
+    this.rcam.position.set(c0.x, c0.y, c0.z);
+    this.camera = this.rcam;
+    this.controls = new OrbitControls(this.rcam, canvas);
+    this.controls.target.set(c0.tx, c0.ty, c0.tz);
     this.controls.enablePan = true;
     this.controls.minDistance = 1.2;
     this.controls.maxDistance = 30;
-    this.controls.addEventListener('change', () => this.invalidate());
+    this.controls.addEventListener('change', () => {
+      if (this.camera === this.rcam) {   // camera view: orbiting moves the scene camera (lock camera to view)
+        const c = this.S.cam, p = this.rcam.position, t = this.controls.target;
+        c.x = p.x; c.y = p.y; c.z = p.z; c.tx = t.x; c.ty = t.y; c.tz = t.z;
+        if (this.onGizmo) this.onGizmo();
+      }
+      this.invalidate();
+    });
+    this.sel = null;
+    this.gizmoMode = 'translate';
+    this.onGizmo = null;
+    this._exp = false;
 
     // textures + shared uniforms
     this.skinTex = new THREE.CanvasTexture(makeDefaultSkin());
@@ -92,6 +112,7 @@ export class Stage {
       uFloorOpacity: { value: 0.5 },
       uFloorRadius: { value: 6 },
       uShadowOpacityF: { value: 1 },
+      uGridOn: { value: 0 },
     };
     this.floor = new THREE.Mesh(
       new THREE.PlaneGeometry(14, 14).rotateX(-Math.PI / 2),
@@ -130,6 +151,9 @@ export class Stage {
       uBgMode: { value: 0 }, uBgAngle: { value: 0 }, uBg1: { value: new THREE.Vector3() }, uBg2: { value: new THREE.Vector3() },
       uExposure: { value: 0 }, uContrast: { value: 1 }, uSat: { value: 1 }, uVib: { value: 0 }, uHue: { value: 0 },
       uTemp: { value: 0 }, uTintC: { value: 0 }, uGamma: { value: 1 }, uVignette: { value: 0 },
+      uGN: { value: 0 }, uGPow: { value: 2 }, uGBg: { value: 0.6 },
+      uGl: { value: arr(MAXL, () => new THREE.Vector4()) },
+      uGC: { value: arr(MAXL, () => new THREE.Vector3(1, 1, 1)) },
     };
     this.finalScene = new THREE.Scene();
     const quad = new THREE.Mesh(
@@ -143,7 +167,173 @@ export class Stage {
     this.finalScene.add(quad);
     this.finalCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
+    // viewport-only overlay (camera object, gizmo) - never part of the render/export
+    this.ov = new THREE.Scene();
+    this.tc = new TransformControls(this.camera, canvas);
+    this.tc.size = 0.85;
+    this.ov.add(this.tc.getHelper());
+    this.tc.addEventListener('dragging-changed', (e) => { this.controls.enabled = !e.value; });
+    this.tc.addEventListener('objectChange', () => this.gizmoChanged());
+    this.tc.addEventListener('change', () => this.invalidate());
+    this.proxy = new THREE.Object3D();
+    this.ov.add(this.proxy);
+    const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+    this.hitCam = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 6), hitMat);
+    this.hitTgt = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), hitMat);
+    const lineGeo = (n) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 6), 3)); return g; };
+    const lineMat = () => new THREE.LineBasicMaterial({ color: 0xdadde8, depthTest: false, transparent: true, opacity: 0.95 });
+    this.camLines = new THREE.LineSegments(lineGeo(14), lineMat());
+    this.tgtLines = new THREE.LineSegments(lineGeo(4), lineMat());
+    [this.camLines, this.tgtLines].forEach((o) => { o.frustumCulled = false; o.renderOrder = 10; });
+    this.ov.add(this.hitCam, this.hitTgt, this.camLines, this.tgtLines);
+    this.setMode(S.view.mode || 'camera');
+
     this.setSize(2, 2);
+  }
+
+  /* ---------- camera views / selection / gizmo ---------- */
+
+  setMode(m) {
+    const S = this.S;
+    if (this.camera === this.vcam) this.vTarget.copy(this.controls.target);
+    S.view.mode = m;
+    if (m === 'camera') {
+      this.camera = this.rcam;
+      this.controls.object = this.rcam;
+      this.rcam.position.set(S.cam.x, S.cam.y, S.cam.z);
+      this.controls.target.set(S.cam.tx, S.cam.ty, S.cam.tz);
+      if (this.sel && (this.sel.kind === 'cam' || this.sel.kind === 'target')) this.select(null);
+    } else {
+      this.camera = this.vcam;
+      this.controls.object = this.vcam;
+      this.controls.target.copy(this.vTarget);
+    }
+    this.tc.camera = this.camera;
+    this.controls.update();
+    this.invalidate();
+  }
+
+  /** Blender "align camera to view": scene camera takes the free viewport's position and aim */
+  camToView() {
+    if (this.camera !== this.vcam) return;
+    const c = this.S.cam, p = this.vcam.position, t = this.controls.target;
+    c.x = p.x; c.y = p.y; c.z = p.z; c.tx = t.x; c.ty = t.y; c.tz = t.z;
+    this.setMode('camera');
+  }
+
+  resetCamera() {
+    if (this.camera === this.rcam) {
+      Object.assign(this.S.cam, DEFAULT_CAM);
+      this.rcam.position.set(DEFAULT_CAM.x, DEFAULT_CAM.y, DEFAULT_CAM.z);
+      this.controls.target.set(DEFAULT_CAM.tx, DEFAULT_CAM.ty, DEFAULT_CAM.tz);
+    } else {
+      this.vcam.position.set(2.7, 1.9, 5.6);
+      this.controls.target.set(0, 1, 0);
+    }
+    this.controls.update();
+    this.invalidate();
+  }
+
+  select(sel) {
+    this.sel = sel;
+    this.syncProxy();
+    if (!sel) this.tc.detach();
+    else {
+      this.tc.attach(sel.kind === 'model' ? this.player.root : this.proxy);
+      this.tc.setMode(sel.kind === 'model' ? this.gizmoMode : 'translate');
+    }
+    this.invalidate();
+  }
+
+  setGizmoMode(m) {
+    this.gizmoMode = m;
+    if (this.sel && this.sel.kind === 'model') this.tc.setMode(m);
+    this.invalidate();
+  }
+
+  syncProxy() {
+    const s = this.sel, S = this.S;
+    if (!s || this.tc.dragging) return;
+    if (s.kind === 'light') {
+      const l = S.lights.find((o) => o.id === s.id);
+      if (!l) { this.select(null); return; }
+      this.proxy.position.set(l.x, l.y, l.z);
+    } else if (s.kind === 'cam') this.proxy.position.set(S.cam.x, S.cam.y, S.cam.z);
+    else if (s.kind === 'target') this.proxy.position.set(S.cam.tx, S.cam.ty, S.cam.tz);
+    this.proxy.updateMatrixWorld(true);
+  }
+
+  gizmoChanged() {
+    const s = this.sel, S = this.S, o = this.tc.object;
+    if (!s || !o) return;
+    const f = (v) => +v.toFixed(3);
+    if (s.kind === 'light') {
+      const l = S.lights.find((x) => x.id === s.id);
+      if (l) { l.x = f(o.position.x); l.y = f(o.position.y); l.z = f(o.position.z); }
+    } else if (s.kind === 'cam') { S.cam.x = f(o.position.x); S.cam.y = f(o.position.y); S.cam.z = f(o.position.z); }
+    else if (s.kind === 'target') { S.cam.tx = f(o.position.x); S.cam.ty = f(o.position.y); S.cam.tz = f(o.position.z); }
+    else {
+      const D = THREE.MathUtils.radToDeg, m = S.model;
+      m.posX = f(o.position.x); m.posY = f(o.position.y); m.posZ = f(o.position.z);
+      m.rotX = f(wrap180(D(o.rotation.x))); m.rotY = f(wrap180(D(o.rotation.y))); m.rotZ = f(wrap180(D(o.rotation.z)));
+    }
+    this.invalidate();
+    if (this.onGizmo) this.onGizmo();
+  }
+
+  /** click selection: model parts, and (free view only) the camera + its aim point */
+  pick(ndcX, ndcY) {
+    const S = this.S, rc = new THREE.Raycaster();
+    this.applyProj(this.camera);
+    rc.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+    const hits = [];
+    if (S.view.mode === 'free') {
+      this.hitCam.position.set(S.cam.x, S.cam.y, S.cam.z);
+      this.hitTgt.position.set(S.cam.tx, S.cam.ty, S.cam.tz);
+      this.hitCam.updateMatrixWorld(); this.hitTgt.updateMatrixWorld();
+      [[this.hitCam, 'cam'], [this.hitTgt, 'target']].forEach(([m, kind]) => {
+        const h = rc.intersectObject(m, false)[0];
+        if (h) hits.push({ d: h.distance - 0.5, sel: { kind } });
+      });
+    }
+    const ph = rc.intersectObject(this.player.root, true)[0];
+    if (ph) hits.push({ d: ph.distance, sel: { kind: 'model' } });
+    hits.sort((a, b) => a.d - b.d);
+    return hits.length ? hits[0].sel : null;
+  }
+
+  updateOverlay() {
+    const S = this.S, free = S.view.mode === 'free';
+    [this.camLines, this.tgtLines].forEach((o) => { o.visible = free; });
+    if (!free) return;
+    const pos = new THREE.Vector3(S.cam.x, S.cam.y, S.cam.z), tg = new THREE.Vector3(S.cam.tx, S.cam.ty, S.cam.tz);
+    const dir = tg.clone().sub(pos);
+    if (dir.lengthSq() < 1e-6) dir.set(0, 0, -1);
+    dir.normalize();
+    let right = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0));
+    if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
+    right.normalize();
+    let up = new THREE.Vector3().crossVectors(right, dir).normalize();
+    const q = new THREE.Quaternion().setFromAxisAngle(dir.clone().negate(), THREE.MathUtils.degToRad(S.view.roll));
+    right.applyQuaternion(q); up.applyQuaternion(q);
+    const d = 0.9, hh = d * Math.tan(THREE.MathUtils.degToRad(S.view.fov) / 2), hw = hh * (this.size.w / this.size.h);
+    const ctr = pos.clone().addScaledVector(dir, d);
+    const cn = (sx, sy) => ctr.clone().addScaledVector(right, sx * hw).addScaledVector(up, sy * hh);
+    const c = [cn(-1, 1), cn(1, 1), cn(1, -1), cn(-1, -1)];
+    const tri = [cn(-0.45, 1), cn(0.45, 1), ctr.clone().addScaledVector(right, 0).addScaledVector(up, hh * 1.45)];
+    const seg = [[pos, c[0]], [pos, c[1]], [pos, c[2]], [pos, c[3]], [c[0], c[1]], [c[1], c[2]], [c[2], c[3]], [c[3], c[0]], [tri[0], tri[1]], [tri[1], tri[2]], [tri[2], tri[0]], [pos, tg]];
+    const a = this.camLines.geometry.attributes.position;
+    seg.slice(0, 11).forEach(([p0, p1], i) => { a.setXYZ(i * 2, p0.x, p0.y, p0.z); a.setXYZ(i * 2 + 1, p1.x, p1.y, p1.z); });
+    a.needsUpdate = true;
+    const sel = this.sel && this.sel.kind === 'cam';
+    this.camLines.material.color.set(sel ? 0xffb347 : 0xdadde8);
+    const t = this.tgtLines.geometry.attributes.position, k = 0.14;
+    [[k, 0, 0], [0, k, 0], [0, 0, k]].forEach(([x, y, z], i) => {
+      t.setXYZ(i * 2, tg.x - x, tg.y - y, tg.z - z); t.setXYZ(i * 2 + 1, tg.x + x, tg.y + y, tg.z + z);
+    });
+    t.setXYZ(6, pos.x, pos.y, pos.z); t.setXYZ(7, tg.x, tg.y, tg.z);
+    t.needsUpdate = true;
+    this.tgtLines.material.color.set(this.sel && this.sel.kind === 'target' ? 0xffb347 : 0xdadde8);
   }
 
   prepTex(t) {
@@ -173,8 +363,8 @@ export class Stage {
     this.rtBA.setSize(Math.max(2, w >> 1), Math.max(2, h >> 1));
     this.rtBB.setSize(Math.max(2, w >> 1), Math.max(2, h >> 1));
     this.FU.uSize.value.set(w, h);
-    this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
+    this.applyProj(this.rcam);
+    this.applyProj(this.vcam);
     this.invalidate();
   }
 
@@ -190,18 +380,22 @@ export class Stage {
 
   activeLights() { return this.S.lights.filter((l) => l.enabled).slice(0, MAXL); }
 
-  /** run fn with the camera roll applied (so projections match the render) */
-  withRoll(fn) {
-    const cam = this.camera;
-    cam.fov = this.S.view.fov;
+  /** projection for cam; dutch roll is baked into the projection of the scene camera (keeps picking + gizmo consistent) */
+  applyProj(cam) {
+    const scene = cam === this.rcam;
+    cam.fov = scene ? this.S.view.fov : 50;
+    cam.aspect = this.size.w / this.size.h;
     cam.updateProjectionMatrix();
-    const q = cam.quaternion.clone();
-    cam.rotateZ(THREE.MathUtils.degToRad(this.S.view.roll));
+    if (scene && this.S.view.roll) {
+      cam.projectionMatrix.multiply(new THREE.Matrix4().makeRotationZ(-THREE.MathUtils.degToRad(this.S.view.roll)));
+      cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
+    }
     cam.updateMatrixWorld(true);
-    const out = fn();
-    cam.quaternion.copy(q);
-    cam.updateMatrixWorld(true);
-    return out;
+  }
+
+  withRoll(fn, cam = this.camera) {
+    this.applyProj(cam);
+    return fn();
   }
 
   dragLight(light, ndcX, ndcY) {
@@ -246,10 +440,12 @@ export class Stage {
       U.uLFx.value[i].set(l.glow, l.inner, l.glowRadius, l.tint);
     });
 
-    this.floorU.uFloorOpacity.value = S.shadow.floorOpacity;
+    const gridOn = S.view.grid && !this._exp;
+    this.floorU.uFloorOpacity.value = S.shadow.floor ? S.shadow.floorOpacity : 0;
+    this.floorU.uGridOn.value = gridOn ? 1 : 0;
     const fc = new THREE.Color(S.shadow.color);
     this.floorU.uFloorColor.value.set(fc.r, fc.g, fc.b);
-    this.floor.visible = S.shadow.floor;
+    this.floor.visible = S.shadow.floor || gridOn;
     this.player.setSlim(S.model.slim);
     this.player.applyPose(S.pose, S.model);
 
@@ -270,15 +466,22 @@ export class Stage {
     // color correction
     const c = S.cc;
     FU.uExposure.value = c.exposure; FU.uContrast.value = c.contrast; FU.uSat.value = c.saturation;
+    FU.uGPow.value = S.glowPower; FU.uGBg.value = S.glowBg;
     FU.uVib.value = c.vibrance; FU.uHue.value = THREE.MathUtils.degToRad(c.hue); FU.uTemp.value = c.temp;
     FU.uTintC.value = c.tint; FU.uGamma.value = c.gamma; FU.uVignette.value = c.vignette;
   }
 
   render() {
-    const { renderer: r, scene, camera: cam, S, U, FU } = this;
+    const { renderer: r, scene, S, U, FU } = this;
+    const cam = this._exp ? this.rcam : this.camera;
     const L = this.activeLights();
+    const cc = S.cam;
+    if (this.camera === this.rcam) { this.rcam.position.set(cc.x, cc.y, cc.z); this.controls.target.set(cc.tx, cc.ty, cc.tz); }
+    else { this.rcam.position.set(cc.x, cc.y, cc.z); this.rcam.up.set(0, 1, 0); this.rcam.lookAt(cc.tx, cc.ty, cc.tz); }
     this.controls.update();
     this.syncUniforms(L);
+    this.syncProxy();
+    const MT = new THREE.Vector3(S.model.posX || 0, 0, S.model.posZ || 0).add(TARGET);
 
     this.withRoll(() => {
       // key light screen direction for line highlights
@@ -293,6 +496,21 @@ export class Stage {
         const a = THREE.MathUtils.degToRad(S.line.angle);
         FU.uLineDir.value.set(Math.cos(a), Math.sin(a));
       }
+      // gradient glow (screen-space airbrush) per light
+      const dT = Math.max(cam.position.distanceTo(TARGET), 0.5), th = 2 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2);
+      let gn = 0;
+      L.forEach((l) => {
+        if (l.type === 'dir' || !(l.glow > 0) || gn >= MAXL) return;
+        const p = new THREE.Vector3(l.x, l.y, l.z).project(cam);
+        if (p.z >= 1) return;
+        const dm = Math.hypot(l.x - MT.x, l.y - MT.y, l.z - MT.z);
+        const w = l.distance > 0 ? Math.pow(Math.max(0, 1 - Math.pow(dm / l.distance, 4)), 2) : 1;
+        FU.uGl.value[gn].set(p.x * 0.5 + 0.5, p.y * 0.5 + 0.5, (l.glowRadius * 0.6) / (th * dT), l.glow * w * Math.min(l.intensity / 1.5, 1.5));
+        const hv = srgb(l.color);
+        FU.uGC.value[gn].copy(hv).divideScalar(Math.max(hv.x, hv.y, hv.z, 0.001));
+        gn++;
+      });
+      FU.uGN.value = gn;
       // handle positions
       this.lightScreen = S.lights.map((l) => {
         const p = new THREE.Vector3(l.x, l.y, l.z).project(cam);
@@ -304,11 +522,11 @@ export class Stage {
       if (si >= 0 && (S.shadow.opacity > 0 || (S.shadow.floor && S.shadow.floorOpacity > 0))) {
         const l = L[si];
         const lp = new THREE.Vector3(l.x, l.y, l.z);
-        const dist = Math.max(lp.distanceTo(TARGET), 0.5);
+        const dist = Math.max(lp.distanceTo(MT), 0.5);
         const sc = this.shCam;
         sc.position.copy(lp);
-        sc.up.set(Math.abs(lp.clone().sub(TARGET).normalize().y) > 0.99 ? 1 : 0, Math.abs(lp.clone().sub(TARGET).normalize().y) > 0.99 ? 0 : 1, 0);
-        sc.lookAt(TARGET);
+        sc.up.set(Math.abs(lp.clone().sub(MT).normalize().y) > 0.99 ? 1 : 0, Math.abs(lp.clone().sub(MT).normalize().y) > 0.99 ? 0 : 1, 0);
+        sc.lookAt(MT);
         sc.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.asin(Math.min(1.9 / dist, 0.97))), 20, 140);
         sc.near = Math.max(0.05, dist - 2.4);
         sc.far = dist + 4;
@@ -370,6 +588,13 @@ export class Stage {
     r.setRenderTarget(null);
     r.clear();
     r.render(this.finalScene, this.finalCam);
+    if (!this._exp) {
+      this.updateOverlay();
+      r.autoClear = false;
+      r.clearDepth();
+      r.render(this.ov, cam);
+      r.autoClear = true;
+    }
     if (this.onFrame) this.onFrame(this.lightScreen);
   }
 
@@ -377,10 +602,12 @@ export class Stage {
     const max = this.renderer.capabilities.maxTextureSize;
     W = Math.min(W, max); H = Math.min(H, max);
     const prev = { ...this.size };
+    this._exp = true;
     this.setSize(W, H);
     this.dirty = false;
     this.render();
     const blob = await new Promise((res) => this.canvas.toBlob(res, 'image/png'));
+    this._exp = false;
     this.setSize(prev.w, prev.h);
     return blob;
   }

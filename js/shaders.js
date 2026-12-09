@@ -87,7 +87,6 @@ void main() {
 
   // world-style hemisphere ambient: sky from above, darker bounce from below
   vec3 col = satA * uAmbient * (0.6 + 0.4 * N.y);
-  vec3 keep = vec3(1.0);   // screen-blend accumulator for glows (bounded, never bleaches)
   const float ROUGH = 0.55;
 
   float sh = 0.0;
@@ -140,16 +139,6 @@ void main() {
       col += min(D * G * F / max(4.0 * NdV, 0.05), 1.5) * lc * 0.5;
     }
 
-    // gradient glow: soft airbrush gradient, brightest where the light is closest, fading over glow radius
-    float dc = length(uLPos[i] - vec3(0.0, 1.0, 0.0));
-    float gt = clamp(1.0 - (d - max(dc - 0.9, 0.0)) / max(uLFx[i].z, 0.05), 0.0, 1.0);
-    float g = pow(smoothstep(0.0, 1.0, gt), uGlowPower) * smoothstep(0.0, 0.6, raw);
-    if (type == 1) g *= cone;
-    if (type == 2) g = 0.0;
-    vec3 chromaG = albedo / max(max(albedo.r, max(albedo.g, albedo.b)), 0.06);
-    vec3 gc = hue * mix(vec3(1.0), chromaG, 0.5) * (0.45 + 0.55 * sqrt(clamp(al * 2.0, 0.0, 1.0)));
-    keep *= 1.0 - clamp(gc * uLFx[i].x * g * 0.5 * lit, 0.0, 0.95);
-
     // subsurface (fast, additive, albedo-tinted - no screen-blend halos)
     // 1) terminator warmth: saturated band where light turns into shadow
     float tw = exp(-pow(raw / 0.3, 2.0)) * (1.0 - 0.5 * ndl);
@@ -160,7 +149,6 @@ void main() {
     float edge = mix(1.0, fres, uViewDep);
     col += satA * hue * min(lmax, 1.5) * att * mix(att, 1.0, 0.25) * trans * edge * uLFx[i].y * 0.4;
   }
-  col += (1.0 - clamp(col, 0.0, 1.0)) * (1.0 - keep);
   gl_FragColor = vec4(col, 1.0);
 }`;
 
@@ -187,14 +175,36 @@ uniform vec3 uFloorColor;
 uniform float uFloorOpacity;
 uniform float uFloorRadius;
 uniform float uShadowOpacityF;
+uniform float uGridOn;
 varying vec3 vWorldPos;
 varying vec3 vN;
 ${SHADOW_GLSL}
+float lineMask(vec2 c, vec2 w, float cell) {
+  vec2 g = abs(fract(c / cell - 0.5) - 0.5) / max(w / cell, vec2(1e-4));
+  return 1.0 - min(min(g.x, g.y), 1.0);
+}
 void main() {
   float s = shadowAmount(vWorldPos, vec3(0.0, 1.0, 0.0), 1.0);
   float edge = 1.0 - smoothstep(uFloorRadius * 0.55, uFloorRadius, length(vWorldPos.xz));
-  float a = s * uFloorOpacity * edge;
-  gl_FragColor = vec4(uFloorColor * a, a);
+  float sa = s * uFloorOpacity * edge;
+  vec3 sc = uFloorColor * sa;
+  float ga = 0.0;
+  vec3 gc = vec3(0.6, 0.64, 0.78);
+  if (uGridOn > 0.5) {
+    vec2 c = vWorldPos.xz;
+    vec2 w = fwidth(c);
+    float fade = 1.0 - smoothstep(uFloorRadius * 0.45, uFloorRadius * 1.15, length(c));
+    float far = 1.0 - clamp(max(w.x, w.y) * 1.2, 0.0, 1.0);   // kills moire at grazing angles
+    float minor = lineMask(c, w, 1.0) * 0.14 * far;
+    float major = lineMask(c, w, 5.0) * 0.3;
+    ga = max(minor, major) * fade;
+    float ax = (1.0 - min(abs(c.y) / max(w.y, 1e-4), 1.0)) * fade;   // X axis (red)
+    float az = (1.0 - min(abs(c.x) / max(w.x, 1e-4), 1.0)) * fade;   // Z axis (blue)
+    gc = mix(gc, vec3(0.9, 0.1, 0.2), ax);
+    gc = mix(gc, vec3(0.1, 0.35, 1.0), az);
+    ga = max(ga, max(ax, az) * 0.75);
+  }
+  gl_FragColor = vec4(gc * ga + sc * (1.0 - ga), ga + sa * (1.0 - ga));
 }`;
 
 export const FINAL_VERT = /* glsl */ `
@@ -203,6 +213,7 @@ void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 
 export const FINAL_FRAG = /* glsl */ `
 precision highp float;
+#define MAXL ${MAXL}
 uniform sampler2D uScene;
 uniform sampler2D uId;
 uniform sampler2D uBloomTex;
@@ -218,7 +229,18 @@ uniform float uBgMode, uBgAngle;
 uniform vec3 uBg1, uBg2;
 // color correction
 uniform float uExposure, uContrast, uSat, uVib, uHue, uTemp, uTintC, uGamma, uVignette;
+// airbrush gradient glow: per light (uv.xy, radius in screen heights, strength) + light hue
+uniform int uGN;
+uniform vec4 uGl[MAXL];
+uniform vec3 uGC[MAXL];
+uniform float uGPow, uGBg;
 varying vec2 vUv;
+
+float airbrush(int i, vec2 uv) {
+  vec2 d = (uv - uGl[i].xy) * vec2(uSize.x / uSize.y, 1.0);
+  float t = clamp(1.0 - length(d) / max(uGl[i].z, 1e-3), 0.0, 1.0);
+  return pow(t * t * (3.0 - 2.0 * t), uGPow) * uGl[i].w;
+}
 
 // Khronos PBR Neutral tone mapper (from three.js r170, MIT): 1:1 colour below ~0.76, hue-preserving highlight compression
 vec3 neutralTone(vec3 color) {
@@ -291,6 +313,19 @@ void main() {
   vec3 c = a > 0.001 ? s.rgb / a : vec3(0.0);
   c = toSrgb(shoulder(max(c, 0.0)));
 
+  // gradient glow = soft airbrush layer, screen-blended and tinted by the surface colour (like the paint-app workflow)
+  vec3 gKeep = vec3(1.0), bKeep = vec3(1.0);
+  for (int i = 0; i < MAXL; i++) {
+    if (i >= uGN) break;
+    float g = airbrush(i, vUv);
+    if (g <= 0.0) continue;
+    float m = max(c.r, max(c.g, c.b));
+    vec3 tint = uGC[i] * mix(vec3(1.0), c / max(m, 0.08), 0.55);
+    gKeep *= 1.0 - clamp(tint * g * (0.35 + 0.65 * sqrt(m)) * 0.7, 0.0, 0.95);
+    bKeep *= 1.0 - clamp(uGC[i] * g * uGBg * 0.6, 0.0, 0.95);
+  }
+  c = 1.0 - (1.0 - c) * gKeep;
+
   if (uLineOn > 0.5 && a > 0.001) {
     vec2 off = uLineDir * uLineW / uSize;
     vec2 px = 1.0 / uSize;
@@ -315,6 +350,7 @@ void main() {
       float t = clamp(dot(vUv - 0.5, dir) / (abs(dir.x) + abs(dir.y)) + 0.5, 0.0, 1.0);
       bg = mix(uBg1, uBg2, t);
     }
+    bg = 1.0 - (1.0 - bg) * bKeep;
     outc = vec4(grade(mix(bg, c, a), vUv), 1.0);
   }
   gl_FragColor = outc;

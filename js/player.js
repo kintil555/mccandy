@@ -235,7 +235,7 @@ export class Player {
       this.parts[k].rotation.set(r(p[0]), r(p[1]), r(p[2]), 'YXZ');
     });
     this.root.rotation.set(r(xform.rotX), r(xform.rotY), r(xform.rotZ), 'YXZ');
-    this.root.position.y = xform.posY;
+    this.root.position.set(xform.posX || 0, xform.posY, xform.posZ || 0);
   }
 }
 

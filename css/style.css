@@ -111,3 +111,10 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 
   .panel { width: 100%; border-left: 0; border-top: 1px solid var(--line); }
   .stage { padding: var(--s2); min-height: 70vh; flex: none; }
 }
+
+.vtools { position: absolute; left: 8px; top: 8px; display: flex; gap: 4px; align-items: center; z-index: 3; }
+.vt { font: 500 12px/1 inherit; font-family: inherit; color: var(--text); background: rgba(20,22,28,.82); border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; cursor: pointer; }
+.vt:hover { background: var(--raise); }
+.vt.on { border-color: var(--cyan); color: var(--cyan); }
+.vt[hidden] { display: none; }
+.vsep { width: 1px; height: 18px; background: var(--line); margin: 0 2px; }
