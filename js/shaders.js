@@ -48,10 +48,10 @@ float shadowAmount(vec3 wp, vec3 n, float ndl) {
   float hits = 0.0, dsum = 0.0, cnt = 1.0;
   if (diff0 > bias) { hits = 1.0; dsum = diff0; }
   if (rad > 1e-5) {
-    for (int i = 0; i < 12; i++) {
+    for (int i = 0; i < 16; i++) {
       float fi = float(i);
       float a = fi * 2.39996 + rot;
-      vec2 o = vec2(cos(a), sin(a)) * sqrt((fi + 0.5) / 12.0) * rad;
+      vec2 o = vec2(cos(a), sin(a)) * sqrt((fi + 0.5) / 16.0) * rad;
       float d = c.w - linDepth(texture2D(uShadowMap, suv + o).x);
       cnt += 1.0;
       if (d > bias) { hits += 1.0; dsum += d; }
@@ -147,7 +147,7 @@ void main() {
     ndl = mix(ndl, ndl * ndl * (3.0 - 2.0 * ndl), 0.5);
     float lit = 1.0;
     if (haveSh && i == uShadowIdx) {
-      if (sh == 0.0) sh = shadowAmount(vWorldPos, Ng, dot(Ng, L));
+      if (sh == 0.0) sh = shadowAmount(vWorldPos, Ng, dot(Ng, L)) * smoothstep(-0.05, 0.35, dot(Ng, L));   // no double-darkening / hard cast edge on faces already turning away
       lit = 1.0 - uShadowOpacity * sh;
     }
     float lmax = max(uLCol[i].r, max(uLCol[i].g, uLCol[i].b));

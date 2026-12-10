@@ -105,7 +105,7 @@ export const DEFAULT_PRESET = {
     "opacity": 0.83,
     "gradient": 1,
     "fade": 0.2,
-    "soft": 0,
+    "soft": 0.45,
     "floor": true,
     "floorOpacity": 0.55,
     "color": "#05050d"
