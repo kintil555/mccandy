@@ -766,7 +766,7 @@ export class Stage {
         FU.uGC.value[gn].copy(hv).divideScalar(Math.max(hv.x, hv.y, hv.z, 0.001));
         gn++;
       });
-      FU.uGN.value = gn;
+      FU.uGN.value = this._floorOnly ? 0 : gn;
       // handle positions
       this.lightScreen = S.lights.map((l) => {
         const p = new THREE.Vector3(l.x, l.y, l.z).project(cam);
@@ -832,7 +832,7 @@ export class Stage {
       this.allMeshes().forEach((m) => { if (m.userData.edge) m.userData.edge.visible = !this._noLines && (!this._lineMeshes || this._lineMeshes.has(m)); });
 
       // 3) lit scene
-      cam.layers.mask = 0b111;
+      cam.layers.mask = this._floorOnly ? 0b100 : 0b111;   // floor-only: model hidden, its shadow stays
       r.setRenderTarget(this.rtScene);
       r.clear();
       r.render(scene, cam);
@@ -904,7 +904,7 @@ export class Stage {
    * oneLineLayer : stack all separate line layers into a single "lines" image.
    * @returns {Promise<{name:string, blob:Blob}[]>}
    */
-  async exportBatch(W, H, { pick = () => ({}), full = true, fullTrans = false, oneLineLayer = false, mime = 'image/png', onProgress } = {}) {
+  async exportBatch(W, H, { pick = () => ({}), full = true, fullTrans = false, floorLayer = false, oneLineLayer = false, mime = 'image/png', onProgress } = {}) {
     const max = this.renderer.capabilities.maxTextureSize;
     W = Math.min(W, max); H = Math.min(H, max);
     const prev = { ...this.size }, S = this.S;
@@ -942,7 +942,8 @@ export class Stage {
       this.FU.uPartMask.value = maskTex; this.FU.uUseMask.value = 1;
     };
     let sepCount = 0, step = 0;
-    const total = chosen.length + (full ? 1 : 0);
+    const wantFloor = floorLayer && S.shadow.floor && S.shadow.floorOpacity > 0;
+    const total = chosen.length + (full ? 1 : 0) + (wantFloor ? 1 : 0);
     const tick = () => onProgress && onProgress(++step, total);
     const lineLayer = async (l, base, withLines) => {
       const img = new ImageData(unblend(base.data, withLines.data), W, H);
@@ -955,6 +956,11 @@ export class Stage {
     try {
       this.setSize(W, H);
       if (full) { this._expTrans = fullTrans; shot(); await push('full', c2); tick(); }
+      if (wantFloor) {
+        this._expTrans = true; this._floorOnly = true; this._noLines = true;
+        shot(); await push('floor_shadow', c2); tick();
+        this._floorOnly = false; this._noLines = false;
+      }
       this._expTrans = true;
       this._noFloor = true;
 
@@ -999,7 +1005,7 @@ export class Stage {
       if (oneLineLayer && sepCount) await push('lines', sc);
     } finally {
       all.forEach((m) => { m.visible = true; });
-      this._noFloor = false; this._noLines = false; this._lineMeshes = null;
+      this._noFloor = false; this._floorOnly = false; this._noLines = false; this._lineMeshes = null;
       this.FU.uUseMask.value = 0; this.FU.uPartMask.value = this.whiteTex;
       maskTex.dispose();
       this._exp = false; this._expTrans = false; this._grab = false;

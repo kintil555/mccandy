@@ -596,7 +596,7 @@ window.addEventListener('paste', (e) => {
 
 (function buildBatch() {
   const p = page('batch');
-  const B = { full: true, one: false };
+  const B = { full: true, one: false, floor: false };
   const SEL = {};   // key -> {on, cut, lines, lineCut}
   const pick = (k) => SEL[k] || (SEL[k] = { on: true, cut: true, lines: 'merged', lineCut: true });
   const NAMES = { head: 'Head', body: 'Body', armR: 'Right arm', armL: 'Left arm', legR: 'Right leg', legL: 'Left leg' };
@@ -635,7 +635,7 @@ window.addEventListener('paste', (e) => {
   batchIO = {
     get: () => ({ options: { ...B }, layers: JSON.parse(JSON.stringify(SEL)) }),
     set: (d) => {
-      Object.assign(B, { full: true, one: false }, d && d.options);
+      Object.assign(B, { full: true, one: false, floor: false }, d && d.options);
       Object.keys(SEL).forEach((k) => delete SEL[k]);
       Object.entries((d && d.layers) || {}).forEach(([k, v]) => Object.assign(pick(k), v));
       rows();
@@ -661,6 +661,7 @@ window.addEventListener('paste', (e) => {
   );
   check(b, 'Merge separate lines into one layer', B, 'one');
   check(b, 'Include full frame', B, 'full');
+  check(b, 'Floor shadow as separate layer (floor_shadow)', B, 'floor');
   b.append(el('p', 'sub', 'Cut hidden removes pixels covered by other parts; Whole renders the part alone. Separate lines (highlight + edge lines) export as "part_lines": stack it on the part with Normal blending.'));
   $('#tabs').addEventListener('click', (e) => { if (e.target.closest('[data-tab="batch"]')) rows(); });
   const go = el('button', 'btn primary', 'Render batch (ZIP)');
@@ -676,7 +677,7 @@ window.addEventListener('paste', (e) => {
       const mime = fmt === 'image/jpeg' ? 'image/png' : fmt, lext = mime === 'image/webp' ? 'webp' : 'png';
       if (!keys().some(([k]) => pick(k).on) && !B.full) { msg.textContent = 'Nothing selected.'; return; }
       const withRef = B.full && refInExport();
-      const res = await stage.exportBatch(w, h, { pick, full: B.full, fullTrans: fullTrans || withRef, oneLineLayer: B.one, mime, onProgress: (i, n) => { msg.textContent = `Rendering ${i}/${n}…`; } });
+      const res = await stage.exportBatch(w, h, { pick, full: B.full, fullTrans: fullTrans || withRef, floorLayer: B.floor, oneLineLayer: B.one, mime, onProgress: (i, n) => { msg.textContent = `Rendering ${i}/${n}…`; } });
       if (!res.length) { msg.textContent = 'Nothing selected.'; return; }
       if (withRef) { const f = res.find((r) => r.name === 'full'); f.blob = await composeRef(f.blob, w, h, mime); }
       const files = [];
