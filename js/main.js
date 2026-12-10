@@ -25,6 +25,7 @@ const S = {
   smooth: 0,
   shadow: { opacity: 0.7, gradient: 1, fade: 0.2, soft: 0.45, floor: true, floorOpacity: 0.55, color: '#05050d' },
   lights: [],
+  edges: { on: false, color: '#ffb000', width: 2, opacity: 1, soft: 0.4, intensity: 1, overlay: false },
   line: { on: true, width: 3, opacity: 0.85, color: '#ffffff', tint: 0.35, auto: true, angle: 135, inner: true },
   bloom: { strength: 0.2, threshold: 1.0, radius: 6 },
   cc: { ...NEUTRAL_CC, contrast: 1.08, saturation: 1.08, vibrance: 0.15, vignette: 0.25 },
@@ -463,6 +464,16 @@ stage.onFrame = (ls) => { lastScreen = ls; paintHandles(); };
   check(ln, 'Highlight inner edges (arm over body…)', S.line, 'inner');
   ln.append(el('p', 'sub', 'Additive white line on the edges facing the light. Tint 1 = a brightened version of the underlying color.'));
 
+  const eg = section(p, 'Edge lines (cube outlines)', true);
+  check(eg, 'Enabled', S.edges, 'on');
+  colorPick(eg, 'Edge color', S.edges, 'color');
+  slider(eg, 'Width', S.edges, 'width', 0.5, 14, 0.1);
+  slider(eg, 'Opacity', S.edges, 'opacity', 0, 1, 0.01);
+  slider(eg, 'Brightness', S.edges, 'intensity', 0, 4, 0.01);
+  slider(eg, 'Glow softness', S.edges, 'soft', 0, 1, 0.01);
+  check(eg, 'Include 2nd skin layer', S.edges, 'overlay');
+  eg.append(el('p', 'sub', 'A line along every cube edge (player parts and .bbmodel objects), hidden behind faces. Softness 0 = crisp line, 1 = glowing halo; raise Brightness above 1 with Bloom for a neon look.'));
+
   const gl = section(p, 'Glow shaping', true);
   slider(gl, 'Gradient falloff', S, 'glowPower', 0.5, 6, 0.05);
   slider(gl, 'Inner glow spread', S, 'rimPower', 0.5, 8, 0.05);
@@ -555,7 +566,7 @@ $('#savePreset').addEventListener('click', () => {
 const presetFile = $('#presetFile');
 $('#loadPreset').addEventListener('click', () => presetFile.click());
 function applyPreset(d) {
-  ['view', 'model', 'cam', 'ambient', 'shadow', 'line', 'cc', 'bloom'].forEach((k) => { if (d[k]) Object.assign(S[k], d[k]); });
+  ['view', 'model', 'cam', 'ambient', 'shadow', 'line', 'edges', 'cc', 'bloom'].forEach((k) => { if (d[k]) Object.assign(S[k], d[k]); });
   ['wrap', 'glowPower', 'rimPower', 'viewDep', 'glowBg', 'bleed', 'smooth'].forEach((k) => { if (typeof d[k] === 'number') S[k] = d[k]; });
   if (d.pose) Object.keys(S.pose).forEach((k) => { if (d.pose[k]) d.pose[k].forEach((v, i) => { S.pose[k][i] = v; }); });
   Object.keys(S.offs).forEach((k) => { const o = d.offs && d.offs[k]; S.offs[k].forEach((_, i) => { S.offs[k][i] = o && typeof o[i] === 'number' ? o[i] : 0; }); });

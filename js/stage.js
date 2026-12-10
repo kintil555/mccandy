@@ -15,6 +15,8 @@ const srgb = (hex) => {
   return new THREE.Vector3(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255);
 };
 
+const S_edges = (S) => S.edges || { on: false, color: '#ffb000', width: 2, opacity: 1, soft: 0.4, intensity: 1, overlay: false };
+
 export class Stage {
   constructor(canvas, S) {
     this.canvas = canvas;
@@ -443,7 +445,7 @@ export class Stage {
     if (this.sel && this.sel.obj === g) this.select(null);
     this.extras.splice(i, 1);
     this.scene.remove(g);
-    g.userData.meshes.forEach((m) => { m.geometry.dispose(); m.userData.litMat.dispose(); m.userData.idMat.dispose(); });
+    g.userData.meshes.forEach((m) => { this.removeEdge(m); m.geometry.dispose(); m.userData.litMat.dispose(); m.userData.idMat.dispose(); });
     g.userData.textures.forEach((t) => t.dispose());
     this.invalidate();
   }
@@ -455,6 +457,95 @@ export class Stage {
       if (b) return b;
     }
     return null;
+  }
+
+  /** Cube-edge outline: screen-width quads along every hard edge, depth-tested, drawn in the lit pass only (layer 2) */
+  edgeMaterial() {
+    if (this._edgeMat) return this._edgeMat;
+    this._edgeMat = new THREE.ShaderMaterial({
+      uniforms: { uRes: { value: new THREE.Vector2(1, 1) }, uW: { value: 2 }, uPull: { value: 0.015 }, uCol: { value: new THREE.Vector3(1, 0.7, 0) }, uOp: { value: 1 }, uSoft: { value: 0.4 } },
+      vertexShader: `
+        attribute vec3 aA; attribute vec3 aB; attribute vec2 aSE;
+        uniform vec2 uRes; uniform float uW; uniform float uPull;
+        varying float vS;
+        void main() {
+          vec4 a = modelViewMatrix * vec4(aA, 1.0); vec4 b = modelViewMatrix * vec4(aB, 1.0);
+          a.xyz -= normalize(a.xyz) * uPull; b.xyz -= normalize(b.xyz) * uPull;   // pull towards the camera: no z-fight with the faces
+          vec4 ca = projectionMatrix * a, cb = projectionMatrix * b;
+          vec2 sa = ca.xy / ca.w * uRes * 0.5, sb = cb.xy / cb.w * uRes * 0.5;
+          vec2 d = sb - sa; float l = length(d); d = l > 1e-5 ? d / l : vec2(1.0, 0.0);
+          vec2 n = vec2(-d.y, d.x);
+          vec4 p = mix(ca, cb, aSE.y);
+          vec2 off = (n * aSE.x + d * (aSE.y * 2.0 - 1.0)) * uW * 0.5;
+          p.xy += off / uRes * 2.0 * p.w;
+          gl_Position = p; vS = aSE.x;
+        }`,
+      fragmentShader: `
+        uniform vec3 uCol; uniform float uOp; uniform float uSoft;
+        varying float vS;
+        void main() {
+          float e = abs(vS);
+          float crisp = 1.0 - smoothstep(0.7, 1.0, e);
+          float glow = pow(max(1.0 - e, 0.0), 2.0);
+          float a = clamp(mix(crisp, glow, uSoft) * uOp, 0.0, 1.0);
+          gl_FragColor = vec4(uCol * a, a);
+        }`,
+      transparent: true, depthTest: true, depthWrite: false, side: THREE.DoubleSide,
+      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+      blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+    });
+    return this._edgeMat;
+  }
+
+  buildEdge(mesh) {
+    const eg = new THREE.EdgesGeometry(mesh.geometry, 20);
+    const p = eg.attributes.position, n = Math.floor(p.count / 2);
+    const A = new Float32Array(n * 12), B = new Float32Array(n * 12), SE = new Float32Array(n * 8), idx = [];
+    const se = [[-1, 0], [1, 0], [-1, 1], [1, 1]];
+    for (let i = 0; i < n; i++) {
+      for (let k = 0; k < 4; k++) {
+        const v = i * 4 + k;
+        A.set([p.getX(2 * i), p.getY(2 * i), p.getZ(2 * i)], v * 3);
+        B.set([p.getX(2 * i + 1), p.getY(2 * i + 1), p.getZ(2 * i + 1)], v * 3);
+        SE.set(se[k], v * 2);
+      }
+      const o = i * 4;
+      idx.push(o, o + 1, o + 2, o + 1, o + 3, o + 2);
+    }
+    eg.dispose();
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(A.slice(), 3));
+    g.setAttribute('aA', new THREE.BufferAttribute(A, 3));
+    g.setAttribute('aB', new THREE.BufferAttribute(B, 3));
+    g.setAttribute('aSE', new THREE.BufferAttribute(SE, 2));
+    g.setIndex(idx);
+    const m = new THREE.Mesh(g, this.edgeMaterial());
+    m.frustumCulled = false;
+    m.layers.set(2);
+    mesh.add(m);
+    mesh.userData.edge = m;
+  }
+
+  removeEdge(mesh) {
+    const m = mesh.userData.edge;
+    if (!m) return;
+    mesh.remove(m); m.geometry.dispose(); mesh.userData.edge = null;
+  }
+
+  syncEdges() {
+    const e = S_edges(this.S);
+    this.allMeshes().forEach((m) => {
+      const overlay = (m.layers.mask & 2) !== 0 && (m.layers.mask & 1) === 0;
+      const want = e.on && (e.overlay || !overlay);
+      if (want && !m.userData.edge) this.buildEdge(m);
+      else if (!want && m.userData.edge) this.removeEdge(m);
+    });
+    const M = this.edgeMaterial(), c = new THREE.Color(e.color);
+    M.uniforms.uCol.value.set(c.r, c.g, c.b).multiplyScalar(e.intensity);
+    M.uniforms.uOp.value = e.opacity;
+    M.uniforms.uSoft.value = e.soft;
+    M.uniforms.uW.value = e.width * (this.size.h / 1080) * (e.soft > 0.01 ? 1.0 + e.soft * 2.0 : 1.0);
+    M.uniforms.uRes.value.set(this.size.w, this.size.h);
   }
 
   allMeshes() { return this.extras.reduce((a, g) => a.concat(g.userData.meshes), this.player.meshes.slice()); }
@@ -675,6 +766,8 @@ export class Stage {
         r.render(scene, cam);
         this.allMeshes().forEach((m) => { m.material = m.userData.litMat; });
       }
+
+      this.syncEdges();
 
       // 3) lit scene
       cam.layers.mask = 0b111;
