@@ -15,7 +15,7 @@ const srgb = (hex) => {
   return new THREE.Vector3(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255);
 };
 
-const S_edges = (S) => S.edges || { on: false, color: '#ffb000', width: 1.4, opacity: 0.9, soft: 0.3, intensity: 1, overlay: false, falloff: 0.85, corner: 1.5 };
+const S_edges = (S) => S.edges || { on: false, color: '#ffb000', width: 1.4, opacity: 0.9, soft: 0.3, intensity: 1, overlay: false, falloff: 0.85, corner: 0.6, tint: 0.6 };
 
 export class Stage {
   constructor(canvas, S) {
@@ -468,7 +468,7 @@ export class Stage {
       defines: { MAXL },
       uniforms: {
         uRes: { value: new THREE.Vector2(1, 1) }, uW: { value: 2 }, uPull: { value: 0.015 }, uCorner: { value: 1.5 },
-        uCol: { value: new THREE.Vector3(1, 0.7, 0) }, uOp: { value: 1 }, uSoft: { value: 0.4 }, uFall: { value: 0.85 },
+        uCol: { value: new THREE.Vector3(1, 0.7, 0) }, uOp: { value: 1 }, uSoft: { value: 0.4 }, uFall: { value: 0.85 }, uTint: { value: 0.6 },
         uCount: U.uCount, uLPos: U.uLPos, uLCol: U.uLCol, uLPar: U.uLPar,
       },
       vertexShader: `
@@ -484,16 +484,16 @@ export class Stage {
           vec2 d = sb - sa; float l = length(d); d = l > 1e-5 ? d / l : vec2(1.0, 0.0);
           vec2 n = vec2(-d.y, d.x);
           vec4 p = mix(ca, cb, t);
-          float ce = pow(abs(2.0 * t - 1.0), 2.5);                 // 0 mid-edge .. 1 at a corner
+          float ce = smoothstep(0.55, 1.0, abs(2.0 * t - 1.0));   // 0 along the edge .. 1 right at a corner
           float w = uW * (1.0 + uCorner * ce);
           float cap = t < 0.001 ? -1.0 : (t > 0.999 ? 1.0 : 0.0);
-          vec2 off = (n * aTS.y + d * cap) * w * 0.5;
+          vec2 off = (n * aTS.y * w + d * cap * uW) * 0.5;
           p.xy += off / uRes * 2.0 * p.w;
           gl_Position = p; vS = aTS.y; vT = ce;
           vWP = (modelMatrix * vec4(mix(aA, aB, t), 1.0)).xyz;
         }`,
       fragmentShader: `
-        uniform vec3 uCol; uniform float uOp; uniform float uSoft; uniform float uFall; uniform float uCorner;
+        uniform vec3 uCol; uniform float uOp; uniform float uSoft; uniform float uFall; uniform float uCorner; uniform float uTint;
         uniform int uCount; uniform vec3 uLPos[MAXL]; uniform vec3 uLCol[MAXL]; uniform vec4 uLPar[MAXL];
         varying float vS; varying float vT; varying vec3 vWP;
         void main() {
@@ -501,24 +501,28 @@ export class Stage {
           float crisp = 1.0 - smoothstep(0.7, 1.0, e);
           float glow = pow(max(1.0 - e, 0.0), 2.0);
           float a = mix(crisp, glow, uSoft);
-          // light falloff: bright near the lights, fading with distance
-          float f = 0.0;
+          // light response: each light adds its colour * intensity * distance falloff
+          vec3 Lc = vec3(0.0);
           for (int i = 0; i < MAXL; i++) {
             if (i >= uCount) break;
             int type = int(uLPar[i].x + 0.5);
-            float lm = max(uLCol[i].r, max(uLCol[i].g, uLCol[i].b));
             float att = 1.0;
             if (type != 2) {
               float d = length(uLPos[i] - vWP), dist = uLPar[i].y;
-              float r = dist > 0.0 ? d / dist : d / 12.0;
-              att = pow(clamp(1.0 - r * r * r * r, 0.0, 1.0), 2.0) * 1.15 / (1.0 + 1.5 * r * r);
+              float r = d / (dist > 0.0 ? dist : 12.0);
+              att = pow(clamp(1.0 - r * r * r * r, 0.0, 1.0), 2.0) / (1.0 + 4.0 * r * r);
             }
-            f += lm * att;
+            Lc += uLCol[i] * att;
           }
-          f = clamp(f, 0.0, 1.0);
-          a *= mix(1.0, f, uFall) * (1.0 + 0.35 * uCorner * vT * f);
+          float S = max(Lc.r, max(Lc.g, Lc.b));
+          float f = 1.0 - exp(-1.6 * S);
+          float fall = pow(f, 1.0 + 3.0 * uFall);
+          a *= mix(1.0, fall, min(uFall * 1.5, 1.0));
+          a *= 1.0 + 0.25 * uCorner * vT * fall;
           a = clamp(a * uOp, 0.0, 1.0);
-          gl_FragColor = vec4(uCol * a, a);
+          vec3 tint = Lc / max(S, 1e-4);                           // colour of the light that reaches this point
+          vec3 col = uCol * mix(vec3(1.0), clamp(tint, 0.0, 1.5), uTint);
+          gl_FragColor = vec4(col * a, a);
         }`,
       transparent: true, depthTest: true, depthWrite: false, side: THREE.DoubleSide,
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
@@ -529,7 +533,7 @@ export class Stage {
 
   buildEdge(mesh) {
     const eg = new THREE.EdgesGeometry(mesh.geometry, 20);
-    const p = eg.attributes.position, n = Math.floor(p.count / 2), N = 8, V = (N + 1) * 2;
+    const p = eg.attributes.position, n = Math.floor(p.count / 2), N = 16, V = (N + 1) * 2;
     const A = new Float32Array(n * V * 3), B = new Float32Array(n * V * 3), TS = new Float32Array(n * V * 2), idx = [];
     for (let i = 0; i < n; i++) {
       for (let s = 0; s <= N; s++) {
@@ -576,6 +580,7 @@ export class Stage {
     M.uniforms.uSoft.value = e.soft;
     M.uniforms.uFall.value = e.falloff;
     M.uniforms.uCorner.value = e.corner;
+    M.uniforms.uTint.value = e.tint;
     M.uniforms.uW.value = e.width * (this.size.h / 1080) * (1.0 + e.soft * 1.5);
     M.uniforms.uRes.value.set(this.size.w, this.size.h);
   }
