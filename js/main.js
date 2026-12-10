@@ -307,7 +307,8 @@ const page = (n) => $(`.page[data-page="${n}"]`);
   rv.addEventListener('click', () => { stage.resetCamera(); refreshAll(); redraw(); });
   cm.append(rv);
 
-  const bg = section(p, 'Background');
+  const bg = section(p, 'Background', true);
+  bg.id = 'bgbody';
   const row = el('div', 'row plain');
   row.append(el('label', null, 'Mode'));
   const sel = el('select');
@@ -534,7 +535,7 @@ stage.onFrame = (ls) => { lastScreen = ls; paintHandles(); };
 
 /* ---------------- REFERENCE image (preview only, never exported) ---------------- */
 
-const REF = { on: true, opacity: 0.5, scale: 1, x: 0, y: 0, rot: 0, flip: false, front: true, inExport: false };
+const REF = { on: true, opacity: 1, scale: 1, x: 0, y: 0, rot: 0, flip: false, front: false, inExport: true };
 const refEl = $('#ref');
 let refUrl = null;
 function paintRef() {
@@ -553,25 +554,26 @@ function setRef(file) {
   paintRef(); refreshAll();
 }
 (function buildRef() {
-  const b = section(page('model'), 'Reference image', false);
-  page('model').prepend(b.parentElement);
-  const up = el('label', 'btn small', 'Load image…');
+  const b = el('div', 'subsec');
+  $('#bgbody').append(b);
+  b.append(el('h4', null, 'Image'));
+  const up = el('label', 'btn small', 'Upload image…');
   const inp = el('input'); inp.type = 'file'; inp.accept = 'image/*';
   inp.addEventListener('change', () => { setRef(inp.files[0]); inp.value = ''; });
   up.append(inp);
   const clr = el('button', 'btn small', 'Remove');
   clr.addEventListener('click', () => { if (refUrl) URL.revokeObjectURL(refUrl); refUrl = null; refEl.removeAttribute('src'); paintRef(); });
   const row = el('div', 'btns'); row.append(up, clr); b.append(row);
-  check(b, 'Show', REF, 'on', regs, paintRef);
-  check(b, 'On top of the model (off = behind, replaces the background in the preview)', REF, 'front', regs, paintRef);
-  check(b, 'Behind only: also use it as the background in PNG export', REF, 'inExport', regs, paintRef);
-  check(b, 'Flip horizontally', REF, 'flip', regs, paintRef);
-  slider(b, 'Opacity', REF, 'opacity', 0, 1, 0.01, regs, paintRef);
   slider(b, 'Scale', REF, 'scale', 0.1, 4, 0.01, regs, paintRef);
   slider(b, 'Move X %', REF, 'x', -100, 100, 0.5, regs, paintRef);
   slider(b, 'Move Y %', REF, 'y', -100, 100, 0.5, regs, paintRef);
   slider(b, 'Rotate', REF, 'rot', -180, 180, 0.5, regs, paintRef);
-  b.append(el('p', 'sub', 'Preview only unless it is behind the model and the export option is on. Shift+drop an image on the viewport or paste with Ctrl+V. Double-click a slider label to reset it.'));
+  slider(b, 'Opacity', REF, 'opacity', 0, 1, 0.01, regs, paintRef);
+  check(b, 'Show', REF, 'on', regs, paintRef);
+  check(b, 'Flip horizontally', REF, 'flip', regs, paintRef);
+  check(b, 'Include in export', REF, 'inExport', regs, paintRef);
+  check(b, 'On top of the model (tracing only, never exported)', REF, 'front', regs, paintRef);
+  b.append(el('p', 'sub', 'The image sits behind the model and keeps its proportions. Shift+drop it on the viewport or paste with Ctrl+V. Double-click a slider label to reset it.'));
 })();
 window.addEventListener('paste', (e) => {
   const t = e.target;
@@ -654,8 +656,10 @@ window.addEventListener('paste', (e) => {
       // layers need an alpha channel: PNG/WebP only
       const mime = fmt === 'image/jpeg' ? 'image/png' : fmt, lext = mime === 'image/webp' ? 'webp' : 'png';
       if (!keys().some(([k]) => pick(k).on) && !B.full) { msg.textContent = 'Nothing selected.'; return; }
-      const res = await stage.exportBatch(w, h, { pick, full: B.full, fullTrans, oneLineLayer: B.one, mime, onProgress: (i, n) => { msg.textContent = `Rendering ${i}/${n}…`; } });
+      const withRef = B.full && refInExport();
+      const res = await stage.exportBatch(w, h, { pick, full: B.full, fullTrans: fullTrans || withRef, oneLineLayer: B.one, mime, onProgress: (i, n) => { msg.textContent = `Rendering ${i}/${n}…`; } });
       if (!res.length) { msg.textContent = 'Nothing selected.'; return; }
+      if (withRef) { const f = res.find((r) => r.name === 'full'); f.blob = await composeRef(f.blob, w, h, mime); }
       const files = [];
       // the full frame is encoded with the layer mime type
       for (const r of res) files.push({ name: `${r.name}.${r.blob.type === 'image/jpeg' ? ext : lext}`, data: new Uint8Array(await r.blob.arrayBuffer()) });
@@ -737,8 +741,10 @@ presetFile.addEventListener('change', async () => {
   try { applyPreset(JSON.parse(await f.text())); } catch (e) { alert('Invalid preset file'); }
 });
 
+const refInExport = () => !!(refUrl && REF.on && !REF.front && REF.inExport);
+
 /** draw the reference image (same placement as the preview) under a transparent render */
-async function composeRef(blob, w, h, fmt, keepAlpha) {
+async function composeRef(blob, w, h, fmt) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const g = c.getContext('2d');
   if (fmt === 'image/jpeg') { g.fillStyle = '#000'; g.fillRect(0, 0, w, h); }
@@ -765,9 +771,9 @@ expBtn.addEventListener('click', async () => {
     const h = Math.round(w / aspectOf());
     const fmt = $('#expfmt').value, ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[fmt];
     const trans = $('#exptrans').checked && fmt !== 'image/jpeg';
-    const withRef = !!(refUrl && REF.on && !REF.front && REF.inExport);
-    let blob = await stage.exportPNG(w, h, trans || withRef, fmt);
-    if (withRef) blob = await composeRef(blob, w, h, fmt, trans);
+    const withRef = refInExport();
+    let blob = await stage.exportPNG(w, h, trans || withRef, withRef ? 'image/png' : fmt);
+    if (withRef) blob = await composeRef(blob, w, h, fmt);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `mccandy-${w}x${h}${trans || (S.view.bgMode === 'transparent' && fmt !== 'image/jpeg') ? '-alpha' : ''}-${Date.now()}.${ext}`;

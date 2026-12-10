@@ -22,7 +22,7 @@ Model tab > "Add .bbmodel…" or drop the file on the viewport. Multiple models 
 Select a light or an added .bbmodel, then Ctrl+D, the viewport Duplicate button, or the copy icon in the list. Del removes it. Copies are offset 0.6 and keep pose/transform; max 6 lights.
 
 ## Reference image + Batch (done)
-- Model tab > Reference image: load / Shift+drop / Ctrl+V, opacity, scale, move, rotate, flip. Preview only, never exported.
+- Model tab > Background > Image: upload / Shift+drop / Ctrl+V, uniform scale, move, rotate, opacity, flip. Behind the model and exported by default; "On top" is for tracing and is never exported.
 - Batch tab: pick which parts (and added models) to render, and per part either "Cut hidden" (keeps only the pixels visible in the final render; a part sticking out through another stays where it shows) or "Whole" (rendered complete and alone). Same frame, transparent layers, ZIP export (+ full frame).
 
 ## Highlight lines in Batch (done)
