@@ -25,7 +25,7 @@ const S = {
   smooth: 0,
   shadow: { opacity: 0.7, gradient: 1, fade: 0.2, soft: 0.45, floor: true, floorOpacity: 0.55, color: '#05050d' },
   lights: [],
-  edges: { on: false, color: '#ffb000', width: 2, opacity: 1, soft: 0.4, intensity: 1, overlay: false },
+  edges: { on: false, color: '#ffb000', width: 1.4, opacity: 0.9, soft: 0.3, intensity: 1, overlay: false, falloff: 0.85, corner: 1.5 },
   line: { on: true, width: 3, opacity: 0.85, color: '#ffffff', tint: 0.35, auto: true, angle: 135, inner: true },
   bloom: { strength: 0.2, threshold: 1.0, radius: 6 },
   cc: { ...NEUTRAL_CC, contrast: 1.08, saturation: 1.08, vibrance: 0.15, vignette: 0.25 },
@@ -470,9 +470,11 @@ stage.onFrame = (ls) => { lastScreen = ls; paintHandles(); };
   slider(eg, 'Width', S.edges, 'width', 0.5, 14, 0.1);
   slider(eg, 'Opacity', S.edges, 'opacity', 0, 1, 0.01);
   slider(eg, 'Brightness', S.edges, 'intensity', 0, 4, 0.01);
+  slider(eg, 'Light falloff', S.edges, 'falloff', 0, 1, 0.01);
+  slider(eg, 'Corner thickness', S.edges, 'corner', 0, 6, 0.05);
   slider(eg, 'Glow softness', S.edges, 'soft', 0, 1, 0.01);
   check(eg, 'Include 2nd skin layer', S.edges, 'overlay');
-  eg.append(el('p', 'sub', 'A line along every cube edge (player parts and .bbmodel objects), hidden behind faces. Softness 0 = crisp line, 1 = glowing halo; raise Brightness above 1 with Bloom for a neon look.'));
+  eg.append(el('p', 'sub', 'A line along every cube edge, hidden behind faces. Light falloff: the line is strongest near your lights and fades with distance (0 = even everywhere). Corner thickness: the line swells towards the corners. Softness 0 = crisp, 1 = halo.'));
 
   const gl = section(p, 'Glow shaping', true);
   slider(gl, 'Gradient falloff', S, 'glowPower', 0.5, 6, 0.05);

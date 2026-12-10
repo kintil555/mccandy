@@ -15,7 +15,7 @@ const srgb = (hex) => {
   return new THREE.Vector3(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255);
 };
 
-const S_edges = (S) => S.edges || { on: false, color: '#ffb000', width: 2, opacity: 1, soft: 0.4, intensity: 1, overlay: false };
+const S_edges = (S) => S.edges || { on: false, color: '#ffb000', width: 1.4, opacity: 0.9, soft: 0.3, intensity: 1, overlay: false, falloff: 0.85, corner: 1.5 };
 
 export class Stage {
   constructor(canvas, S) {
@@ -459,35 +459,65 @@ export class Stage {
     return null;
   }
 
-  /** Cube-edge outline: screen-width quads along every hard edge, depth-tested, drawn in the lit pass only (layer 2) */
+  /** Cube-edge outline: screen-width strips along every hard edge. Depth-tested, lit pass only (layer 2).
+   *  Strength follows the scene lights (fades away from them) and the line gets thicker towards the corners. */
   edgeMaterial() {
     if (this._edgeMat) return this._edgeMat;
+    const U = this.U;
     this._edgeMat = new THREE.ShaderMaterial({
-      uniforms: { uRes: { value: new THREE.Vector2(1, 1) }, uW: { value: 2 }, uPull: { value: 0.015 }, uCol: { value: new THREE.Vector3(1, 0.7, 0) }, uOp: { value: 1 }, uSoft: { value: 0.4 } },
+      defines: { MAXL },
+      uniforms: {
+        uRes: { value: new THREE.Vector2(1, 1) }, uW: { value: 2 }, uPull: { value: 0.015 }, uCorner: { value: 1.5 },
+        uCol: { value: new THREE.Vector3(1, 0.7, 0) }, uOp: { value: 1 }, uSoft: { value: 0.4 }, uFall: { value: 0.85 },
+        uCount: U.uCount, uLPos: U.uLPos, uLCol: U.uLCol, uLPar: U.uLPar,
+      },
       vertexShader: `
-        attribute vec3 aA; attribute vec3 aB; attribute vec2 aSE;
-        uniform vec2 uRes; uniform float uW; uniform float uPull;
-        varying float vS;
+        attribute vec3 aA; attribute vec3 aB; attribute vec2 aTS;   // t along the edge, side
+        uniform vec2 uRes; uniform float uW; uniform float uPull; uniform float uCorner;
+        varying float vS; varying float vT; varying vec3 vWP;
         void main() {
+          float t = aTS.x;
           vec4 a = modelViewMatrix * vec4(aA, 1.0); vec4 b = modelViewMatrix * vec4(aB, 1.0);
-          a.xyz -= normalize(a.xyz) * uPull; b.xyz -= normalize(b.xyz) * uPull;   // pull towards the camera: no z-fight with the faces
+          a.xyz -= normalize(a.xyz) * uPull; b.xyz -= normalize(b.xyz) * uPull;   // towards the camera: no z-fight with the faces
           vec4 ca = projectionMatrix * a, cb = projectionMatrix * b;
           vec2 sa = ca.xy / ca.w * uRes * 0.5, sb = cb.xy / cb.w * uRes * 0.5;
           vec2 d = sb - sa; float l = length(d); d = l > 1e-5 ? d / l : vec2(1.0, 0.0);
           vec2 n = vec2(-d.y, d.x);
-          vec4 p = mix(ca, cb, aSE.y);
-          vec2 off = (n * aSE.x + d * (aSE.y * 2.0 - 1.0)) * uW * 0.5;
+          vec4 p = mix(ca, cb, t);
+          float ce = pow(abs(2.0 * t - 1.0), 2.5);                 // 0 mid-edge .. 1 at a corner
+          float w = uW * (1.0 + uCorner * ce);
+          float cap = t < 0.001 ? -1.0 : (t > 0.999 ? 1.0 : 0.0);
+          vec2 off = (n * aTS.y + d * cap) * w * 0.5;
           p.xy += off / uRes * 2.0 * p.w;
-          gl_Position = p; vS = aSE.x;
+          gl_Position = p; vS = aTS.y; vT = ce;
+          vWP = (modelMatrix * vec4(mix(aA, aB, t), 1.0)).xyz;
         }`,
       fragmentShader: `
-        uniform vec3 uCol; uniform float uOp; uniform float uSoft;
-        varying float vS;
+        uniform vec3 uCol; uniform float uOp; uniform float uSoft; uniform float uFall; uniform float uCorner;
+        uniform int uCount; uniform vec3 uLPos[MAXL]; uniform vec3 uLCol[MAXL]; uniform vec4 uLPar[MAXL];
+        varying float vS; varying float vT; varying vec3 vWP;
         void main() {
           float e = abs(vS);
           float crisp = 1.0 - smoothstep(0.7, 1.0, e);
           float glow = pow(max(1.0 - e, 0.0), 2.0);
-          float a = clamp(mix(crisp, glow, uSoft) * uOp, 0.0, 1.0);
+          float a = mix(crisp, glow, uSoft);
+          // light falloff: bright near the lights, fading with distance
+          float f = 0.0;
+          for (int i = 0; i < MAXL; i++) {
+            if (i >= uCount) break;
+            int type = int(uLPar[i].x + 0.5);
+            float lm = max(uLCol[i].r, max(uLCol[i].g, uLCol[i].b));
+            float att = 1.0;
+            if (type != 2) {
+              float d = length(uLPos[i] - vWP), dist = uLPar[i].y;
+              float r = dist > 0.0 ? d / dist : d / 12.0;
+              att = pow(clamp(1.0 - r * r * r * r, 0.0, 1.0), 2.0) * 1.15 / (1.0 + 1.5 * r * r);
+            }
+            f += lm * att;
+          }
+          f = clamp(f, 0.0, 1.0);
+          a *= mix(1.0, f, uFall) * (1.0 + 0.35 * uCorner * vT * f);
+          a = clamp(a * uOp, 0.0, 1.0);
           gl_FragColor = vec4(uCol * a, a);
         }`,
       transparent: true, depthTest: true, depthWrite: false, side: THREE.DoubleSide,
@@ -499,25 +529,25 @@ export class Stage {
 
   buildEdge(mesh) {
     const eg = new THREE.EdgesGeometry(mesh.geometry, 20);
-    const p = eg.attributes.position, n = Math.floor(p.count / 2);
-    const A = new Float32Array(n * 12), B = new Float32Array(n * 12), SE = new Float32Array(n * 8), idx = [];
-    const se = [[-1, 0], [1, 0], [-1, 1], [1, 1]];
+    const p = eg.attributes.position, n = Math.floor(p.count / 2), N = 8, V = (N + 1) * 2;
+    const A = new Float32Array(n * V * 3), B = new Float32Array(n * V * 3), TS = new Float32Array(n * V * 2), idx = [];
     for (let i = 0; i < n; i++) {
-      for (let k = 0; k < 4; k++) {
-        const v = i * 4 + k;
-        A.set([p.getX(2 * i), p.getY(2 * i), p.getZ(2 * i)], v * 3);
-        B.set([p.getX(2 * i + 1), p.getY(2 * i + 1), p.getZ(2 * i + 1)], v * 3);
-        SE.set(se[k], v * 2);
+      for (let s = 0; s <= N; s++) {
+        for (let k = 0; k < 2; k++) {
+          const v = i * V + s * 2 + k;
+          A.set([p.getX(2 * i), p.getY(2 * i), p.getZ(2 * i)], v * 3);
+          B.set([p.getX(2 * i + 1), p.getY(2 * i + 1), p.getZ(2 * i + 1)], v * 3);
+          TS.set([s / N, k ? 1 : -1], v * 2);
+        }
+        if (s < N) { const o = i * V + s * 2; idx.push(o, o + 1, o + 2, o + 1, o + 3, o + 2); }
       }
-      const o = i * 4;
-      idx.push(o, o + 1, o + 2, o + 1, o + 3, o + 2);
     }
     eg.dispose();
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(A.slice(), 3));
     g.setAttribute('aA', new THREE.BufferAttribute(A, 3));
     g.setAttribute('aB', new THREE.BufferAttribute(B, 3));
-    g.setAttribute('aSE', new THREE.BufferAttribute(SE, 2));
+    g.setAttribute('aTS', new THREE.BufferAttribute(TS, 2));
     g.setIndex(idx);
     const m = new THREE.Mesh(g, this.edgeMaterial());
     m.frustumCulled = false;
@@ -544,7 +574,9 @@ export class Stage {
     M.uniforms.uCol.value.set(c.r, c.g, c.b).multiplyScalar(e.intensity);
     M.uniforms.uOp.value = e.opacity;
     M.uniforms.uSoft.value = e.soft;
-    M.uniforms.uW.value = e.width * (this.size.h / 1080) * (e.soft > 0.01 ? 1.0 + e.soft * 2.0 : 1.0);
+    M.uniforms.uFall.value = e.falloff;
+    M.uniforms.uCorner.value = e.corner;
+    M.uniforms.uW.value = e.width * (this.size.h / 1080) * (1.0 + e.soft * 1.5);
     M.uniforms.uRes.value.set(this.size.w, this.size.h);
   }
 
