@@ -288,5 +288,7 @@ export async function loadBbmodelFile(file) {
   let json;
   try { json = JSON.parse(text); } catch { throw new Error('Not a valid .bbmodel (JSON parse failed)'); }
   if (!json || typeof json !== 'object' || (!json.elements && !json.outliner)) throw new Error('Not a Blockbench model');
-  return parseBbmodel(json);
+  const parsed = await parseBbmodel(structuredClone(json));
+  parsed.src = json;   // kept so the object can be duplicated
+  return parsed;
 }

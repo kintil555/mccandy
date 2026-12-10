@@ -420,6 +420,7 @@ export class Stage {
   addBbmodel(parsed, name) {
     const g = new THREE.Group();
     g.userData.name = name;
+    g.userData.src = parsed.src || null;
     g.userData.meshes = [];
     parsed.items.forEach(({ mesh, tex, double, id }) => {
       const o = { map: tex, double };

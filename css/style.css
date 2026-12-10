@@ -196,3 +196,21 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--cyan); outline-off
 .vt.on svg { filter: drop-shadow(0 0 4px rgba(45,226,230,.6)); }
 @media (max-width: 1100px) { .vt span { display: none; } .vt { padding: 6px 8px; } }
 #expw { width: 92px; } #aspect { width: 84px; }
+
+/* ---- duplicate / delete, ui fixes ---- */
+.objs:empty, .objdetail:empty { display: none; }
+.objrow .btn.icon { flex: none; }
+.objrow .dup:hover { color: var(--cyan); background: rgba(45,226,230,.1); }
+.vt[hidden], .vsep[hidden] { display: none; }
+.vtools { flex-wrap: wrap; max-width: calc(100% - 16px); }
+.hint.warn { color: var(--pink); }
+.btns .btn:disabled { cursor: not-allowed; }
+.light > summary:focus-visible { outline: 2px solid var(--cyan); outline-offset: -2px; border-radius: var(--r); }
+.stage { overflow: hidden; }
+@media (max-width: 860px) {
+  .top { flex-direction: column; align-items: stretch; gap: var(--s2); }
+  .top-ctl { gap: var(--s2); }
+  .top-ctl .btn { flex: 1 1 auto; }
+}
+.vt[data-id=copy] span, .vt[data-id=trash] span { display: none; }
+.vt[data-id=trash]:hover { color: #ff6b9c; border-color: #ff6b9c; }

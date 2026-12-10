@@ -1,7 +1,7 @@
 import { Stage, DEFAULT_CAM } from './stage.js';
 import { POSES, makeDefaultSkin } from './player.js';
 import { MAXL } from './shaders.js';
-import { loadBbmodelFile } from './bbmodel.js';
+import { loadBbmodelFile, parseBbmodel } from './bbmodel.js';
 import { DEFAULT_PRESET } from './default-preset.js';
 
 /* ---------------- state ---------------- */
@@ -76,6 +76,8 @@ const ICON = {
   scale: svg('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><rect x="9" y="9" width="6" height="6" rx="1"/>'),
   grid: svg('<rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M3.5 9.2h17M3.5 14.8h17M9.2 3.5v17M14.8 3.5v17"/>'),
   x: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
+  copy: svg('<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h2.5"/>'),
+  trash: svg('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12h10l1-12M9 7V4h6v3"/>'),
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
 };
 
@@ -200,8 +202,11 @@ const page = (n) => $(`.page[data-page="${n}"]`);
       nm.addEventListener('click', () => { selectObj({ kind: 'extra', obj: g }); syncTools(); });
       const del = el('button', 'btn small ghost icon');
       del.innerHTML = ICON.x; del.title = 'Remove'; del.setAttribute('aria-label', 'Remove');
-      del.addEventListener('click', () => { stage.removeExtra(g); paintObjects(); paintHandles(); redraw(); });
-      row.append(nm, del);
+      del.addEventListener('click', () => deleteExtra(g));
+      const dup = el('button', 'btn small ghost icon dup');
+      dup.innerHTML = ICON.copy; dup.title = 'Duplicate (Ctrl+D)'; dup.setAttribute('aria-label', 'Duplicate');
+      dup.addEventListener('click', () => duplicateExtra(g));
+      row.append(nm, dup, del);
       bbList.append(row);
     });
     if (!cur) return;
@@ -385,13 +390,16 @@ function renderLights() {
       if (l.shadow) S.lights.forEach((o) => { if (o !== l) o.shadow = false; });
       refreshAll();
     });
-    const del = el('button', 'btn small', 'Delete light');
-    del.addEventListener('click', () => {
-      S.lights = S.lights.filter((o) => o !== l);
-      stage.S = S;
-      renderLights(); redraw();
-    });
-    body.append(del);
+    const acts = el('div', 'btns');
+    const dup = el('button', 'btn small', 'Duplicate');
+    dup.title = 'Duplicate (Ctrl+D)';
+    dup.disabled = S.lights.length >= MAXL;
+    dup.addEventListener('click', () => duplicateLight(l));
+    const del = el('button', 'btn small', 'Delete');
+    del.title = 'Delete (Del)';
+    del.addEventListener('click', () => deleteLight(l));
+    acts.append(dup, del);
+    body.append(acts);
     lightList.append(d);
   });
   markSel();
@@ -635,6 +643,7 @@ function syncTools() {
     const on = { camera: S.view.mode === 'camera', free: S.view.mode === 'free', translate: stage.gizmoMode === 'translate', rotate: stage.gizmoMode === 'rotate', scale: stage.gizmoMode === 'scale', grid: S.view.grid }[id];
     b.classList.toggle('on', !!on);
     if (id === 'align') b.hidden = S.view.mode !== 'free';
+    if (id === 'copy' || id === 'trash') b.hidden = !selTarget();
   });
 }
 function setView(m) { stage.setMode(m); syncTools(); redraw(); }
@@ -651,6 +660,90 @@ const selectObj = (sel) => {
   paintHandles();
   paintObjects();
 };
+
+/* ---------------- duplicate / delete (Ctrl+D, Del, Blockbench-style) ---------------- */
+
+const copyName = (n) => {
+  const base = n.replace(/ copy( \d+)?$/, '');
+  const taken = new Set([...S.lights.map((l) => l.name), ...stage.extras.map((g) => g.userData.name)]);
+  let name = `${base} copy`, i = 2;
+  while (taken.has(name)) name = `${base} copy ${i++}`;
+  return name;
+};
+const clampTo = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const note = (msg) => {
+  const h = $('.hint');
+  if (!h.dataset.txt) h.dataset.txt = h.textContent;
+  h.textContent = msg; h.classList.add('warn');
+  clearTimeout(note.t);
+  note.t = setTimeout(() => { h.textContent = h.dataset.txt; h.classList.remove('warn'); }, 2600);
+};
+
+function duplicateLight(l) {
+  if (S.lights.length >= MAXL) { note(`Max ${MAXL} lights reached`); return; }
+  const { id, ...rest } = l;
+  const c = newLight(l.type, {
+    ...rest, name: copyName(l.name), shadow: false,
+    x: clampTo(+(l.x + 0.6).toFixed(2), -8, 8), z: clampTo(+(l.z + 0.6).toFixed(2), -8, 8),
+  });
+  S.lights.splice(S.lights.indexOf(l) + 1, 0, c);
+  selId = c.id;
+  renderLights();
+  selectObj({ kind: 'light', id: c.id });
+  syncTools(); refreshAll(); redraw();
+  const d = lightList.querySelector(`[data-id="${c.id}"]`);
+  if (d) d.scrollIntoView({ block: 'nearest' });
+}
+
+function deleteLight(l) {
+  S.lights = S.lights.filter((o) => o !== l);
+  stage.S = S;
+  if (selId === l.id) { selId = null; stage.select(null); }
+  renderLights(); syncTools(); redraw();
+}
+
+let dupBusy = false;
+async function duplicateExtra(g) {
+  if (dupBusy || !g.userData.src) { if (!g.userData.src) note('This object has no source data to copy'); return; }
+  dupBusy = true;
+  try {
+    const parsed = await parseBbmodel(structuredClone(g.userData.src));
+    parsed.src = g.userData.src;
+    const { obj } = stage.addBbmodel(parsed, copyName(g.userData.name));
+    obj.position.copy(g.position); obj.position.x += 0.6;
+    obj.rotation.copy(g.rotation); obj.scale.copy(g.scale);
+    // carry the pose over (bones are in the same order after a re-parse)
+    g.userData.bones.forEach((b, i) => {
+      const nb = obj.userData.bones[i];
+      if (nb) { nb.grp.rotation.copy(b.grp.rotation); nb.grp.position.copy(b.grp.position); }
+    });
+    selectObj({ kind: 'extra', obj });
+    syncTools(); refreshAll(); redraw();
+  } catch (e) { note(`Duplicate failed: ${e.message}`); }
+  finally { dupBusy = false; }
+}
+
+function deleteExtra(g) {
+  stage.removeExtra(g);
+  paintObjects(); paintHandles(); syncTools(); redraw();
+}
+
+/** the object the current selection belongs to: {light} | {extra} | null */
+function selTarget() {
+  const s = stage.sel;
+  if (!s) return null;
+  if (s.kind === 'light') { const l = S.lights.find((o) => o.id === s.id); return l ? { light: l } : null; }
+  if (s.kind === 'extra' || s.kind === 'ebone') return { extra: s.obj };
+  return null;
+}
+const duplicateSel = () => { const t = selTarget(); if (!t) { note('Select a light or an added model first'); return; } if (t.light) duplicateLight(t.light); else duplicateExtra(t.extra); };
+const deleteSel = () => { const t = selTarget(); if (!t) return; if (t.light) deleteLight(t.light); else deleteExtra(t.extra); };
+
+sep();
+tool('copy', 'Duplicate', 'Duplicate selected light or model (Ctrl+D)', duplicateSel);
+tool('trash', 'Delete', 'Delete selected light or model (Del)', deleteSel);
+{ const sel0 = stage.select.bind(stage); stage.select = (x) => { sel0(x); syncTools(); }; }
+
 let down = null;
 canvas.addEventListener('pointerdown', (e) => {
   down = e.button === 0 ? { x: e.clientX, y: e.clientY, onGizmo: stage.tc.axis !== null } : null;
@@ -668,7 +761,9 @@ canvas.addEventListener('pointerup', (e) => {
 window.addEventListener('keydown', (e) => {
   const t = e.target;
   if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || (t.tagName === 'INPUT' && !['range', 'checkbox', 'color'].includes(t.type)))) return;
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'd' || e.key === 'D')) { e.preventDefault(); duplicateSel(); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'Delete') { if (selTarget()) { e.preventDefault(); deleteSel(); } return; }
   if (e.key === '0' || e.code === 'Numpad0') setView(S.view.mode === 'camera' ? 'free' : 'camera');
   else if (e.key === 'g' || e.key === 'G') setGizmo('translate');
   else if (e.key === 'r' || e.key === 'R') setGizmo('rotate');

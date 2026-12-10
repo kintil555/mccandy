@@ -18,6 +18,9 @@ Browser-based Minecraft thumbnail renderer (three.js, no build step).
 ## .bbmodel import (done)
 Model tab > "Add .bbmodel…" or drop the file on the viewport. Multiple models allowed; geometry + textures only (cubes, meshes, box/per-face UV, double-sided); animations ignored.
 
+## Duplicate (done)
+Select a light or an added .bbmodel, then Ctrl+D, the viewport Duplicate button, or the copy icon in the list. Del removes it. Copies are offset 0.6 and keep pose/transform; max 6 lights.
+
 ## Next
 Blockbench-style model editing/import, bloom, presets save/load, skin by username, more passes.
 
