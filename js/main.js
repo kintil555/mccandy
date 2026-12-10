@@ -22,7 +22,7 @@ const S = {
   viewDep: 0.6,
   glowBg: 0.6,
   bleed: 0,
-  smooth: 0.5,
+  smooth: 0,
   shadow: { opacity: 0.7, gradient: 1, fade: 0.2, soft: 0.45, floor: true, floorOpacity: 0.55, color: '#05050d' },
   lights: [],
   line: { on: true, width: 3, opacity: 0.85, color: '#ffffff', tint: 0.35, auto: true, angle: 135, inner: true },
