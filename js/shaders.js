@@ -259,6 +259,8 @@ uniform vec2 uSize;
 uniform float uLineOn, uLineW, uLineOpacity, uLineTint, uLineInner;
 uniform vec3 uLineColor;
 uniform vec2 uLineDir;
+uniform sampler2D uPartMask;   // batch: restrict line highlights to one part (r = 1 inside)
+uniform float uUseMask;
 // background
 uniform float uBgMode, uBgAngle;
 uniform vec3 uBg1, uBg2;
@@ -308,6 +310,7 @@ vec3 toSrgb(vec3 c) {
 float lineAt(vec2 uv, vec2 off) {
   vec4 ip = texture2D(uId, uv);
   if (ip.r < 0.5) return 0.0;
+  if (uUseMask > 0.5 && texture2D(uPartMask, uv).r < 0.5) return 0.0;
   vec4 nb = texture2D(uId, uv + off);
   if (nb.r < 0.5) return 1.0;
   if (uLineInner > 0.5 && abs(nb.r - ip.r) > 0.5 && nb.a > ip.a + 0.05) return 1.0;

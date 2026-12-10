@@ -5,18 +5,29 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>mccandy — Minecraft thumbnail renderer</title>
 <meta name="description" content="Render bold Minecraft thumbnails in the browser: 3D player, coloured lights, line highlights, inner and gradient glow, hard shadows, colour correction.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/style.css">
 <script type="importmap">
 { "imports": { "three": "./vendor/three.module.min.js", "three/addons/": "./vendor/" } }
 </script>
 </head>
 <body>
-<header class="top">
+<header class="menubar">
   <div class="brand"><span class="dot"></span>mccandy</div>
-  <div class="top-ctl">
+  <button id="loadPreset" class="menu">Load preset</button>
+  <button id="savePreset" class="menu">Save preset</button>
+  <input type="file" id="presetFile" accept="application/json" hidden>
+  <nav class="modes" id="tabs">
+    <button data-tab="model" class="on">Model</button>
+    <button data-tab="lights">Lights</button>
+    <button data-tab="style">Style</button>
+    <button data-tab="color">Color</button>
+    <button data-tab="batch">Batch</button>
+  </nav>
+</header>
+
+<div class="toolbar">
+  <div id="vtools" class="vtools"></div>
+  <div class="export-ctl">
     <label class="sel">Aspect
       <input id="aspect" class="in" list="aspects" value="16:9" size="6" spellcheck="false" title="Any ratio, e.g. 16:9 or 2.4:1">
       <datalist id="aspects"><option value="16:9"><option value="1:1"><option value="4:3"><option value="3:2"><option value="9:16"><option value="21:9"></datalist>
@@ -31,32 +42,26 @@
     <label class="sel chk" title="Export with an alpha channel instead of the background">Transparent
       <input type="checkbox" id="exptrans">
     </label>
-    <button id="savePreset" class="btn">Save preset</button>
-    <button id="loadPreset" class="btn">Load preset</button>
-    <input type="file" id="presetFile" accept="application/json" hidden>
-    <button id="export" class="btn primary">Export PNG</button>
+    <button id="export" class="btn primary">Export</button>
   </div>
-</header>
+</div>
 
 <main class="app">
+  <aside class="panel left">
+    <h3 class="ptitle">Outliner</h3>
+    <div id="outliner" class="outliner"></div>
+  </aside>
+
   <section id="stage" class="stage">
     <div id="frame" class="frame checker">
       <canvas id="view"></canvas>
       <img id="ref" class="ref" alt="" hidden>
       <div id="handles" class="handles"></div>
-      <div id="vtools" class="vtools"></div>
     </div>
-    <p class="hint">Drag to orbit · wheel to zoom · right-drag to pan · click a body part to rotate it, Shift+click selects the whole model (G move, R rotate, S scale, Esc deselect) · 0 toggles camera / free view · drop a skin PNG or any number of .bbmodel files here (Shift+drop or Ctrl+V = reference image)</p>
   </section>
 
-  <aside class="panel">
-    <nav class="tabs" id="tabs">
-      <button data-tab="model" class="on">Model</button>
-      <button data-tab="lights">Lights</button>
-      <button data-tab="style">Style</button>
-      <button data-tab="color">Color</button>
-      <button data-tab="batch">Batch</button>
-    </nav>
+  <aside class="panel right">
+    <h3 class="ptitle" id="ptitle">Model</h3>
     <div class="pages" id="pages">
       <div class="page on" data-page="model"></div>
       <div class="page" data-page="lights"></div>
@@ -66,6 +71,10 @@
     </div>
   </aside>
 </main>
+
+<footer class="statusbar">
+  <p class="hint">Drag: orbit · Wheel: zoom · Right-drag: pan · Click part: select (Shift: whole model) · G move, R rotate, S scale, Esc deselect · 0 camera/free view · Drop skin PNG or .bbmodel (Shift+drop / Ctrl+V: reference image)</p>
+</footer>
 
 <script type="module" src="js/main.js"></script>
 </body>

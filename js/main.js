@@ -184,7 +184,7 @@ const page = (n) => $(`.page[data-page="${n}"]`);
   bbUp.append(bbFile);
   bb.append(bbUp);
   ob.append(bb);
-  check(ob, 'Hide player', S.model, 'hidePlayer');
+  check(ob, 'Hide player', S.model, 'hidePlayer', regs, () => paintOutliner());
   const bbList = el('div', 'objs');
   const bbDetail = el('div', 'objdetail');
   ob.append(bbList, bbDetail);
@@ -370,7 +370,7 @@ function renderLights() {
     const body = el('div', 'body');
     d.append(body);
 
-    colorPick(body, 'Color', l, 'color', lregs, () => { sw.style.background = l.color; paintHandles(); });
+    colorPick(body, 'Color', l, 'color', lregs, () => { sw.style.background = l.color; paintHandles(); paintOutliner(); });
     slider(body, 'Intensity', l, 'intensity', 0, 10, 0.05, lregs);
     slider(body, 'Color tint', l, 'tint', 0, 1, 0.01, lregs);
     if (l.type !== 'dir') slider(body, 'Distance', l, 'distance', 0, 30, 0.5, lregs);
@@ -386,7 +386,7 @@ function renderLights() {
       slider(body, 'Cone angle', l, 'cone', 5, 80, 1, lregs);
       slider(body, 'Penumbra', l, 'penumbra', 0, 1, 0.01, lregs);
     }
-    check(body, 'Enabled', l, 'enabled', lregs, paintHandles);
+    check(body, 'Enabled', l, 'enabled', lregs, () => { paintHandles(); paintOutliner(); });
     check(body, 'Casts the shadow', l, 'shadow', lregs, () => {
       if (l.shadow) S.lights.forEach((o) => { if (o !== l) o.shadow = false; });
       refreshAll();
@@ -404,6 +404,7 @@ function renderLights() {
     lightList.append(d);
   });
   markSel();
+  paintOutliner();
 }
 
 function markSel() {
@@ -583,40 +584,64 @@ window.addEventListener('paste', (e) => {
 
 (function buildBatch() {
   const p = page('batch');
-  const B = { models: true, full: true };
-  const SEL = {};   // key -> {on, cut}
-  const pick = (k) => SEL[k] || (SEL[k] = { on: true, cut: true });
+  const B = { full: true, one: false };
+  const SEL = {};   // key -> {on, cut, lines, lineCut}
+  const pick = (k) => SEL[k] || (SEL[k] = { on: true, cut: true, lines: 'merged', lineCut: true });
   const NAMES = { head: 'Head', body: 'Body', armR: 'Right arm', armL: 'Left arm', legR: 'Right leg', legL: 'Left leg' };
   const b = section(p, 'Render parts one by one', true);
-  b.append(el('p', 'sub', 'Every selected part is rendered on its own transparent layer, same camera, size and frame, so the layers stack back exactly. Output is a ZIP. Size, aspect and format come from the top bar.'));
+  b.append(el('p', 'sub', 'Each selected part becomes its own transparent layer with the same camera, size and frame. Output is a ZIP. Size, aspect and format come from the toolbar.'));
   const list = el('div', 'layers');
+  const keys = () => [...Object.keys(NAMES).map((k) => [k, NAMES[k]]), ...stage.extras.map((g, i) => [`m${i}`, g.userData.name])];
+  const choice = (label, options, value, onChange) => {
+    const wrap = el('label', 'field');
+    const sel = el('select');
+    options.forEach(([v, t]) => { const o = el('option', null, t); o.value = v; sel.append(o); });
+    sel.value = value;
+    sel.addEventListener('change', () => onChange(sel.value));
+    wrap.append(el('span', null, label), sel);
+    return [wrap, sel];
+  };
+  const CUT = [['cut', 'Cut hidden'], ['whole', 'Whole']];
   const rows = () => {
     list.replaceChildren();
-    const keys = [...Object.keys(NAMES).map((k) => [k, NAMES[k]]), ...stage.extras.map((g, i) => [`m${i}`, g.userData.name])];
-    keys.forEach(([k, label]) => {
+    keys().forEach(([k, label]) => {
       const o = pick(k), row = el('div', 'layer');
+      const head = el('label', 'lhead');
       const cb = el('input'); cb.type = 'checkbox'; cb.checked = o.on; cb.setAttribute('aria-label', `Render ${label}`);
-      const nm = el('span', 'lname', label);
-      const sel = el('select'); sel.setAttribute('aria-label', `${label} mode`);
-      sel.innerHTML = '<option value="cut">Cut hidden</option><option value="whole">Whole</option>';
-      sel.value = o.cut ? 'cut' : 'whole'; sel.disabled = !o.on;
-      cb.addEventListener('change', () => { o.on = cb.checked; sel.disabled = !o.on; });
-      sel.addEventListener('change', () => { o.cut = sel.value === 'cut'; });
-      row.append(cb, nm, sel); list.append(row);
+      head.append(cb, el('span', 'lname', label));
+      const [pw, ps] = choice('Part', CUT, o.cut ? 'cut' : 'whole', (v) => { o.cut = v === 'cut'; });
+      const [lw, ls] = choice('Lines', [['merged', 'In part'], ['separate', 'Separate'], ['off', 'None']], o.lines, (v) => { o.lines = v; sync(); });
+      const [cw, cs] = choice('Line cut', CUT, o.lineCut ? 'cut' : 'whole', (v) => { o.lineCut = v === 'cut'; });
+      const sync = () => { ps.disabled = ls.disabled = !o.on; cs.disabled = !o.on || o.lines !== 'separate'; row.classList.toggle('off', !o.on); };
+      cb.addEventListener('change', () => { o.on = cb.checked; sync(); });
+      const fields = el('div', 'lfields'); fields.append(pw, lw, cw);
+      row.append(head, fields); list.append(row);
+      sync();
     });
   };
   rows();
-  const bulk = el('div', 'btns');
-  const mk = (label, fn) => { const x = el('button', 'btn small', label); x.addEventListener('click', () => { fn(); rows(); }); bulk.append(x); };
-  const all = () => [...Object.keys(NAMES), ...stage.extras.map((_, i) => `m${i}`)];
-  mk('All cut', () => all().forEach((k) => { pick(k).cut = true; }));
-  mk('All whole', () => all().forEach((k) => { pick(k).cut = false; }));
-  mk('Select all', () => all().forEach((k) => { pick(k).on = true; }));
-  mk('None', () => all().forEach((k) => { pick(k).on = false; }));
-  b.append(bulk, list);
-  b.append(el('p', 'sub', 'Cut hidden: pixels covered by another part are cut away, and a part poking out through another stays where it shows. Whole: the part is rendered complete and alone.'));
+  const bulkBar = (title, items) => {
+    const bar = el('div', 'bulk');
+    const btns = el('div', 'btns');
+    items.forEach(([label, patch]) => {
+      const x = el('button', 'btn small', label);
+      x.addEventListener('click', () => { keys().forEach(([k]) => Object.assign(pick(k), patch)); rows(); });
+      btns.append(x);
+    });
+    bar.append(el('span', null, title), btns);
+    return bar;
+  };
+  b.append(
+    bulkBar('Select', [['All', { on: true }], ['None', { on: false }]]),
+    bulkBar('Parts', [['Cut', { cut: true }], ['Whole', { cut: false }]]),
+    bulkBar('Lines', [['In part', { lines: 'merged' }], ['Separate', { lines: 'separate' }], ['None', { lines: 'off' }]]),
+    bulkBar('Line cut', [['Cut', { lineCut: true }], ['Whole', { lineCut: false }]]),
+    list,
+  );
+  check(b, 'Merge separate lines into one layer', B, 'one');
   check(b, 'Include full frame', B, 'full');
-  $('#tabs').addEventListener('click', (e) => { if (e.target.dataset.tab === 'batch') rows(); });
+  b.append(el('p', 'sub', 'Cut hidden removes pixels covered by other parts; Whole renders the part alone. Separate lines (highlight + edge lines) export as "part_lines": stack it on the part with Normal blending.'));
+  $('#tabs').addEventListener('click', (e) => { if (e.target.closest('[data-tab="batch"]')) rows(); });
   const go = el('button', 'btn primary', 'Render batch (ZIP)');
   const msg = el('p', 'sub', '');
   go.addEventListener('click', async () => {
@@ -628,10 +653,12 @@ window.addEventListener('paste', (e) => {
       const fullTrans = $('#exptrans').checked && fmt !== 'image/jpeg';
       // layers need an alpha channel: PNG/WebP only
       const mime = fmt === 'image/jpeg' ? 'image/png' : fmt, lext = mime === 'image/webp' ? 'webp' : 'png';
-      const res = await stage.exportBatch(w, h, { pick, models: true, full: B.full, fullTrans, mime, onProgress: (i, n) => { msg.textContent = `Rendering ${i}/${n}…`; } });
+      if (!keys().some(([k]) => pick(k).on) && !B.full) { msg.textContent = 'Nothing selected.'; return; }
+      const res = await stage.exportBatch(w, h, { pick, full: B.full, fullTrans, oneLineLayer: B.one, mime, onProgress: (i, n) => { msg.textContent = `Rendering ${i}/${n}…`; } });
       if (!res.length) { msg.textContent = 'Nothing selected.'; return; }
       const files = [];
-      for (const r of res) files.push({ name: `${r.name}.${r.name === 'full' ? ext : lext}`, data: new Uint8Array(await r.blob.arrayBuffer()) });
+      // the full frame is encoded with the layer mime type
+      for (const r of res) files.push({ name: `${r.name}.${r.blob.type === 'image/jpeg' ? ext : lext}`, data: new Uint8Array(await r.blob.arrayBuffer()) });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(makeZip(files));
       a.download = `mccandy-batch-${w}x${h}-${Date.now()}.zip`;
@@ -651,19 +678,18 @@ $('#tabs').addEventListener('click', (e) => {
   if (!t) return;
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b === t));
   document.querySelectorAll('.page').forEach((pg) => pg.classList.toggle('on', pg.dataset.page === t.dataset.tab));
+  $('#ptitle').textContent = t.textContent;
 });
 
 const aspectOf = () => { const [a, b] = S.view.aspect.split(':').map(Number); return a / b; };
 const stageEl = $('#stage');
-const hintEl = $('.hint');
 
 function fit() {
   const cs = getComputedStyle(stageEl);
   const pad = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
   const padV = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
-  const gap = 12 + hintEl.offsetHeight;
   const aw = Math.max(120, stageEl.clientWidth - pad);
-  const ah = Math.max(120, stageEl.clientHeight - padV - gap);
+  const ah = Math.max(120, stageEl.clientHeight - padV);
   const ar = aspectOf();
   let w = aw, h = aw / ar;
   if (h > ah) { h = ah; w = h * ar; }
@@ -772,7 +798,54 @@ tool('scale', 'Scale', 'Scale gizmo (S) - added .bbmodel objects only', () => se
 sep();
 tool('grid', 'Grid', 'Floor grid (viewport only, not exported)', () => { S.view.grid = !S.view.grid; syncTools(); redraw(); });
 
+/* ---------------- outliner (scene tree) ---------------- */
+
+const openTab = (n) => $(`#tabs [data-tab="${n}"]`).click();
+
+function paintOutliner() {
+  const box = $('#outliner');
+  const sel = stage.sel;
+  const nodes = [];
+  const node = ({ label, depth = 0, on, color, click, toggle }) => {
+    const row = el('div', 'onode' + (on ? ' on' : ''));
+    const name = el('button', 'oname');
+    name.style.paddingLeft = `${10 + depth * 14}px`;
+    const icon = el('span', 'oicon' + (color ? ' light' : ''));
+    if (color) icon.style.background = color;
+    name.append(icon, el('span', null, label));
+    name.addEventListener('click', click);
+    row.append(name);
+    if (toggle) {
+      const t = el('button', 'otoggle', toggle.on ? 'on' : 'off');
+      t.title = toggle.title; t.setAttribute('aria-label', toggle.title);
+      t.addEventListener('click', toggle.click);
+      row.append(t);
+    }
+    nodes.push(row);
+  };
+  const choose = (target, tab) => () => { openTab(tab); selectObj(target); syncTools(); redraw(); };
+  node({
+    label: 'Player', on: sel && sel.kind === 'model', click: choose({ kind: 'model' }, 'model'),
+    toggle: { on: !S.model.hidePlayer, title: 'Show / hide player', click: () => { S.model.hidePlayer = !S.model.hidePlayer; refreshAll(); paintOutliner(); redraw(); } },
+  });
+  [['head', 'Head'], ['body', 'Body'], ['armR', 'Right arm'], ['armL', 'Left arm'], ['legR', 'Right leg'], ['legL', 'Left leg']].forEach(([key, label]) => {
+    node({ label, depth: 1, on: sel && sel.kind === 'part' && sel.key === key, click: choose({ kind: 'part', key }, 'model') });
+  });
+  stage.extras.forEach((g) => {
+    node({ label: g.userData.name, on: sel && sel.obj === g, click: choose({ kind: 'extra', obj: g }, 'model') });
+  });
+  S.lights.forEach((l) => {
+    node({
+      label: l.name, color: l.color, on: sel && sel.kind === 'light' && sel.id === l.id,
+      click: () => { selId = l.id; openTab('lights'); renderLights(); selectObj({ kind: 'light', id: l.id }); syncTools(); redraw(); },
+      toggle: { on: l.enabled, title: `Enable / disable ${l.name}`, click: () => { l.enabled = !l.enabled; refreshAll(); paintHandles(); paintOutliner(); redraw(); } },
+    });
+  });
+  box.replaceChildren(...nodes);
+}
+
 function syncTools() {
+  paintOutliner();
   vt.querySelectorAll('.vt').forEach((b) => {
     const id = b.dataset.id;
     const on = { camera: S.view.mode === 'camera', free: S.view.mode === 'free', translate: stage.gizmoMode === 'translate', rotate: stage.gizmoMode === 'rotate', scale: stage.gizmoMode === 'scale', grid: S.view.grid }[id];

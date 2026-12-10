@@ -25,6 +25,12 @@ Select a light or an added .bbmodel, then Ctrl+D, the viewport Duplicate button,
 - Model tab > Reference image: load / Shift+drop / Ctrl+V, opacity, scale, move, rotate, flip. Preview only, never exported.
 - Batch tab: pick which parts (and added models) to render, and per part either "Cut hidden" (keeps only the pixels visible in the final render; a part sticking out through another stays where it shows) or "Whole" (rendered complete and alone). Same frame, transparent layers, ZIP export (+ full frame).
 
+## Highlight lines in Batch (done)
+Each batch row has **Part** (cut/whole), **Lines** (in part / separate / none) and **Line cut** (cut/whole). "Separate" exports `part_lines.png` (line highlights + edge lines only) that restacks on the part with Normal blending; optionally merged into one `lines.png`. Check the split math with `node test/unblend.test.mjs`.
+
+## UI
+Blockbench-style layout: menu bar with mode tabs, toolbar, outliner, viewport, side panel, status bar.
+
 ## Next
 Blockbench-style model editing/import, bloom, presets save/load, skin by username, more passes.
 

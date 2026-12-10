@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/OrbitControls.js';
 import { TransformControls } from 'three/addons/TransformControls.js';
+import { unblend } from './unblend.js';
 import { Player, PART_IDS, POSES, normaliseSkin, detectSlim, makeDefaultSkin } from './player.js';
 import { MAXL, LIT_VERT, LIT_FRAG, ID_VERT, ID_FRAG, FLOOR_FRAG, FINAL_VERT, FINAL_FRAG, BLUR_FRAG } from './shaders.js';
 
@@ -166,6 +167,7 @@ export class Stage {
       uGl: { value: arr(MAXL, () => new THREE.Vector4()) },
       uGC: { value: arr(MAXL, () => new THREE.Vector3(1, 1, 1)) },
       uGD: { value: new Array(MAXL).fill(0) },
+      uPartMask: { value: this.whiteTex }, uUseMask: { value: 0 },
     };
     this.finalScene = new THREE.Scene();
     const quad = new THREE.Mesh(
@@ -699,7 +701,7 @@ export class Stage {
 
     // line highlight
     const ln = S.line;
-    FU.uLineOn.value = ln.on ? 1 : 0;
+    FU.uLineOn.value = ln.on && !this._noLines ? 1 : 0;
     FU.uLineW.value = ln.width * (this.size.h / 1080);
     FU.uLineOpacity.value = ln.opacity;
     FU.uLineTint.value = ln.tint;
@@ -811,7 +813,7 @@ export class Stage {
       }
 
       // 2) part-id + depth pass (line highlights)
-      if (S.line.on) {
+      if (S.line.on || FU.uGN.value > 0) {   // also used to hide light halos behind surfaces
         this.allMeshes().forEach((m) => { m.material = m.userData.idMat; });
         cam.layers.mask = 0b011;
         r.setRenderTarget(this.rtId);
@@ -821,6 +823,8 @@ export class Stage {
       }
 
       this.syncEdges();
+      // batch line layers: hide every edge line, or keep only the ones of one part
+      this.allMeshes().forEach((m) => { if (m.userData.edge) m.userData.edge.visible = !this._noLines && (!this._lineMeshes || this._lineMeshes.has(m)); });
 
       // 3) lit scene
       cam.layers.mask = 0b111;
@@ -885,54 +889,114 @@ export class Stage {
 
   /**
    * Render each body part (and added model) on its own, same camera/size, so the layers line up in one frame.
-   * per layer (pick(key) -> {on, cut}):
-   * cut=true : one full render, every layer keeps only the pixels that are actually visible in it
-   *            (hidden parts are cut away, a part poking out through another is kept where it shows).
-   * cut=false: each part rendered alone, nothing cut.
+   * per layer (pick(key) -> {on, cut, lines, lineCut}):
+   * cut=true     : one full render, every layer keeps only the pixels that are actually visible in it
+   *                (hidden parts are cut away, a part poking out through another is kept where it shows).
+   * cut=false    : each part rendered alone, nothing cut.
+   * lines        : 'merged' (highlight + edge lines baked into the part), 'separate' (part without lines plus a
+   *                "<part>_lines" layer that restacks on top of it) or 'off' (no lines at all).
+   * lineCut      : for separate lines. true = only what is visible in the full model, false = the whole part's lines.
+   * oneLineLayer : stack all separate line layers into a single "lines" image.
    * @returns {Promise<{name:string, blob:Blob}[]>}
    */
-  async exportBatch(W, H, { pick = () => ({ on: true, cut: true }), models = true, full = true, fullTrans = false, mime = 'image/png', onProgress } = {}) {
+  async exportBatch(W, H, { pick = () => ({}), full = true, fullTrans = false, oneLineLayer = false, mime = 'image/png', onProgress } = {}) {
     const max = this.renderer.capabilities.maxTextureSize;
     W = Math.min(W, max); H = Math.min(H, max);
     const prev = { ...this.size }, S = this.S;
     const layers = [];
     if (!S.model.hidePlayer) Object.keys(PART_IDS).forEach((n) => layers.push({ key: n, name: n, lid: PART_IDS[n], meshes: this.player.meshes.filter((m) => m.userData.pid === n) }));
-    if (models) this.extras.forEach((g, i) => layers.push({ key: `m${i}`, name: `model${i + 1}_${String(g.userData.name).replace(/\.bbmodel$/i, '').replace(/[^\p{L}\p{N}._-]+/gu, '_')}`, lid: 10 + i, meshes: g.userData.meshes }));
-    layers.forEach((l) => { const o = pick(l.key) || {}; l.on = o.on !== false; l.cut = o.cut !== false; });
-    layers.splice(0, layers.length, ...layers.filter((l) => l.on));
+    this.extras.forEach((g, i) => layers.push({ key: `m${i}`, name: `model${i + 1}_${String(g.userData.name).replace(/\.bbmodel$/i, '').replace(/[^\p{L}\p{N}._-]+/gu, '_')}`, lid: 10 + i, meshes: g.userData.meshes }));
+    layers.forEach((l) => { const o = pick(l.key) || {}; l.on = o.on !== false; l.cut = o.cut !== false; l.lines = o.lines || 'merged'; l.lineCut = o.lineCut !== false; });
+    const chosen = layers.filter((l) => l.on);
+    // ids must cover every layer (also unchecked ones) so they still occlude
     layers.forEach((l) => l.meshes.forEach((m) => { m.userData.lid = l.lid; }));
     const all = this.allMeshes(), out = [];
-    const c2 = document.createElement('canvas'); c2.width = W; c2.height = H;
-    const ctx = c2.getContext('2d', { willReadFrequently: true });
-    const toBlob = () => new Promise((res) => c2.toBlob(res, mime, 0.95));
-    const shot = (trans) => { this._expTrans = trans; this.dirty = false; this.render(); ctx.clearRect(0, 0, W, H); ctx.drawImage(this.canvas, 0, 0); };
+    const canvas2d = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return [c, c.getContext('2d', { willReadFrequently: true })]; };
+    const [c2, ctx] = canvas2d();
+    const [lc, lctx] = canvas2d();
+    const [sc, sctx] = canvas2d();   // combined line layer
+    const toBlob = (c) => new Promise((res) => c.toBlob(res, mime, 0.95));
+    const push = async (name, c) => { out.push({ name, blob: await toBlob(c) }); };
+    const shot = () => {
+      this.dirty = false; this.render();
+      ctx.clearRect(0, 0, W, H); ctx.drawImage(this.canvas, 0, 0);
+      return ctx.getImageData(0, 0, W, H);
+    };
+    const put = (img) => { ctx.putImageData(img, 0, 0); };
+    const masked = (img, ids, lid) => {
+      const m = new ImageData(img.data.slice(), W, H);
+      for (let i = 0, n = W * H; i < n; i++) if (ids[i] !== lid) m.data[i * 4 + 3] = 0;
+      return m;
+    };
+    const maskData = new Uint8Array(W * H * 4);
+    const maskTex = new THREE.DataTexture(maskData, W, H);
+    const useMask = (ids, lid) => {
+      // ids are stored top-down, textures bottom-up
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) maskData[((H - 1 - y) * W + x) * 4] = ids[y * W + x] === lid ? 255 : 0;
+      maskTex.needsUpdate = true;
+      this.FU.uPartMask.value = maskTex; this.FU.uUseMask.value = 1;
+    };
+    let sepCount = 0, step = 0;
+    const total = chosen.length + (full ? 1 : 0);
+    const tick = () => onProgress && onProgress(++step, total);
+    const lineLayer = async (l, base, withLines) => {
+      const img = new ImageData(unblend(base.data, withLines.data), W, H);
+      lctx.putImageData(img, 0, 0);
+      sepCount++;
+      if (oneLineLayer) sctx.drawImage(lc, 0, 0);
+      else await push(`${l.name}_lines`, lc);
+    };
     this._exp = true;
     try {
       this.setSize(W, H);
-      let step = 0; const total = layers.length + (full ? 1 : 0);
-      if (full) { shot(fullTrans); out.push({ name: 'full', blob: await toBlob() }); onProgress && onProgress(++step, total); }
+      if (full) { this._expTrans = fullTrans; shot(); await push('full', c2); tick(); }
+      this._expTrans = true;
       this._noFloor = true;
-      const cutL = layers.filter((l) => l.cut), wholeL = layers.filter((l) => !l.cut);
-      if (cutL.length) {
-        this._grab = true; shot(true); this._grab = false;
-        const img = ctx.getImageData(0, 0, W, H), ids = this._ids, src = img.data.slice();
-        for (const l of cutL) {
-          const d = img.data;
-          for (let i = 0, n = W * H; i < n; i++) { const k = i * 4; if (ids[i] === l.lid) { d[k] = src[k]; d[k + 1] = src[k + 1]; d[k + 2] = src[k + 2]; d[k + 3] = src[k + 3]; } else d[k + 3] = 0; }
-          ctx.putImageData(img, 0, 0);
-          out.push({ name: l.name, blob: await toBlob() }); onProgress && onProgress(++step, total);
-        }
+
+      const cutBody = chosen.filter((l) => l.cut), cutLines = chosen.filter((l) => l.lines === 'separate' && l.lineCut);
+      let ids = null, plain = null, lined = null;
+      if (cutBody.length || cutLines.length) {
+        this._grab = true; this._noLines = true; plain = shot(); this._grab = false; this._noLines = false;
+        ids = this._ids;
+        if (cutBody.some((l) => l.lines === 'merged')) lined = shot();
       }
-      {
-        for (const l of wholeL) {
+
+      for (const l of chosen) {
+        // body of the layer
+        if (l.cut) {
+          put(masked(l.lines === 'merged' ? lined : plain, ids, l.lid));
+        } else {
           all.forEach((m) => { m.visible = l.meshes.includes(m); });
-          shot(true);
-          out.push({ name: l.name, blob: await toBlob() }); onProgress && onProgress(++step, total);
+          this._noLines = l.lines !== 'merged';
+          shot();
+          this._noLines = false;
+          all.forEach((m) => { m.visible = true; });
         }
+        await push(l.name, c2);
+
+        // its highlight lines on their own
+        if (l.lines === 'separate') {
+          this._lineMeshes = new Set(l.meshes);
+          if (l.lineCut) {
+            useMask(ids, l.lid);   // everything stays visible so other parts hide the lines
+            await lineLayer(l, plain, shot());
+          } else {
+            all.forEach((m) => { m.visible = l.meshes.includes(m); });
+            this._noLines = true; const base = shot(); this._noLines = false;
+            await lineLayer(l, base, shot());
+            all.forEach((m) => { m.visible = true; });
+          }
+          this._lineMeshes = null;
+          this.FU.uUseMask.value = 0;
+        }
+        tick();
       }
+      if (oneLineLayer && sepCount) await push('lines', sc);
     } finally {
       all.forEach((m) => { m.visible = true; });
-      this._noFloor = false;
+      this._noFloor = false; this._noLines = false; this._lineMeshes = null;
+      this.FU.uUseMask.value = 0; this.FU.uPartMask.value = this.whiteTex;
+      maskTex.dispose();
       this._exp = false; this._expTrans = false; this._grab = false;
       this.setSize(prev.w, prev.h);
     }
