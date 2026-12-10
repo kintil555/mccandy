@@ -42,10 +42,11 @@
   <section id="stage" class="stage">
     <div id="frame" class="frame checker">
       <canvas id="view"></canvas>
+      <img id="ref" class="ref" alt="" hidden>
       <div id="handles" class="handles"></div>
       <div id="vtools" class="vtools"></div>
     </div>
-    <p class="hint">Drag to orbit · wheel to zoom · right-drag to pan · click a body part to rotate it, Shift+click selects the whole model (G move, R rotate, S scale, Esc deselect) · 0 toggles camera / free view · drop a skin PNG or any number of .bbmodel files here</p>
+    <p class="hint">Drag to orbit · wheel to zoom · right-drag to pan · click a body part to rotate it, Shift+click selects the whole model (G move, R rotate, S scale, Esc deselect) · 0 toggles camera / free view · drop a skin PNG or any number of .bbmodel files here (Shift+drop or Ctrl+V = reference image)</p>
   </section>
 
   <aside class="panel">
@@ -54,12 +55,14 @@
       <button data-tab="lights">Lights</button>
       <button data-tab="style">Style</button>
       <button data-tab="color">Color</button>
+      <button data-tab="batch">Batch</button>
     </nav>
     <div class="pages" id="pages">
       <div class="page on" data-page="model"></div>
       <div class="page" data-page="lights"></div>
       <div class="page" data-page="style"></div>
       <div class="page" data-page="color"></div>
+      <div class="page" data-page="batch"></div>
     </div>
   </aside>
 </main>

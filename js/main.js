@@ -2,6 +2,7 @@ import { Stage, DEFAULT_CAM } from './stage.js';
 import { POSES, makeDefaultSkin } from './player.js';
 import { MAXL } from './shaders.js';
 import { loadBbmodelFile, parseBbmodel } from './bbmodel.js';
+import { makeZip } from './zip.js';
 import { DEFAULT_PRESET } from './default-preset.js';
 
 /* ---------------- state ---------------- */
@@ -262,7 +263,7 @@ const page = (n) => $(`.page[data-page="${n}"]`);
   const st = $('#stage');
   ['dragenter', 'dragover'].forEach((ev) => st.addEventListener(ev, (e) => { e.preventDefault(); st.classList.add('drop'); }));
   ['dragleave', 'drop'].forEach((ev) => st.addEventListener(ev, (e) => { e.preventDefault(); st.classList.remove('drop'); }));
-  st.addEventListener('drop', (e) => { const fs = [...e.dataTransfer.files], bbs = fs.filter((f) => /\.bbmodel$/i.test(f.name)); if (bbs.length) loadBb(bbs); else loadFile(fs[0]); });
+  st.addEventListener('drop', (e) => { const fs = [...e.dataTransfer.files]; if (e.shiftKey && fs[0] && fs[0].type.startsWith('image/')) { setRef(fs[0]); return; } const bbs = fs.filter((f) => /\.bbmodel$/i.test(f.name)); if (bbs.length) loadBb(bbs); else loadFile(fs[0]); });
 
   const po = section(p, 'Pose', true);
   const pb = el('div', 'btns');
@@ -527,6 +528,89 @@ stage.onFrame = (ls) => { lastScreen = ls; paintHandles(); };
   const r = el('button', 'btn small', 'Reset to neutral');
   r.addEventListener('click', () => { Object.assign(S.cc, NEUTRAL_CC); refreshAll(); redraw(); });
   b.append(r);
+})();
+
+
+/* ---------------- REFERENCE image (preview only, never exported) ---------------- */
+
+const REF = { on: true, opacity: 0.5, scale: 1, x: 0, y: 0, rot: 0, flip: false, front: true };
+const refEl = $('#ref');
+let refUrl = null;
+function paintRef() {
+  refEl.hidden = !(refUrl && REF.on);
+  refEl.style.opacity = REF.opacity;
+  refEl.style.zIndex = REF.front ? 2 : 0;
+  refEl.style.transform = `translate(${REF.x}%, ${REF.y}%) rotate(${REF.rot}deg) scale(${REF.flip ? -REF.scale : REF.scale}, ${REF.scale})`;
+}
+function setRef(file) {
+  if (!file || !file.type.startsWith('image/')) return;
+  if (refUrl) URL.revokeObjectURL(refUrl);
+  refUrl = URL.createObjectURL(file);
+  refEl.src = refUrl; REF.on = true;
+  paintRef(); refreshAll();
+}
+(function buildRef() {
+  const b = section(page('model'), 'Reference image', false);
+  page('model').prepend(b.parentElement);
+  const up = el('label', 'btn small', 'Load image…');
+  const inp = el('input'); inp.type = 'file'; inp.accept = 'image/*';
+  inp.addEventListener('change', () => { setRef(inp.files[0]); inp.value = ''; });
+  up.append(inp);
+  const clr = el('button', 'btn small', 'Remove');
+  clr.addEventListener('click', () => { if (refUrl) URL.revokeObjectURL(refUrl); refUrl = null; refEl.removeAttribute('src'); paintRef(); });
+  const row = el('div', 'btns'); row.append(up, clr); b.append(row);
+  check(b, 'Show', REF, 'on', regs, paintRef);
+  check(b, 'On top of the model', REF, 'front', regs, paintRef);
+  check(b, 'Flip horizontally', REF, 'flip', regs, paintRef);
+  slider(b, 'Opacity', REF, 'opacity', 0, 1, 0.01, regs, paintRef);
+  slider(b, 'Scale', REF, 'scale', 0.1, 4, 0.01, regs, paintRef);
+  slider(b, 'Move X %', REF, 'x', -100, 100, 0.5, regs, paintRef);
+  slider(b, 'Move Y %', REF, 'y', -100, 100, 0.5, regs, paintRef);
+  slider(b, 'Rotate', REF, 'rot', -180, 180, 0.5, regs, paintRef);
+  b.append(el('p', 'sub', 'Preview only, not in the export. Shift+drop an image on the viewport or paste with Ctrl+V. Double-click a slider label to reset it.'));
+})();
+window.addEventListener('paste', (e) => {
+  const t = e.target;
+  if (t && (t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && !['range', 'checkbox', 'color'].includes(t.type)))) return;
+  const it = [...(e.clipboardData ? e.clipboardData.items : [])].find((i) => i.type.startsWith('image/'));
+  if (it) { e.preventDefault(); setRef(it.getAsFile()); }
+});
+
+/* ---------------- BATCH page ---------------- */
+
+(function buildBatch() {
+  const p = page('batch');
+  const B = { cut: true, models: true, full: true };
+  const b = section(p, 'Render parts one by one', true);
+  b.append(el('p', 'sub', 'Every body part is rendered on its own transparent layer, same camera, size and frame, so the layers stack back exactly. Output is a ZIP of images. Size, aspect and format come from the top bar.'));
+  check(b, 'Cut hidden parts (keep only what is visible)', B, 'cut');
+  b.append(el('p', 'sub', 'On: pixels covered by another part are cut away; a part poking out through the body is kept where it shows. Off: each part is rendered whole and alone.'));
+  check(b, 'Include added models', B, 'models');
+  check(b, 'Include full frame', B, 'full');
+  const go = el('button', 'btn primary', 'Render batch (ZIP)');
+  const msg = el('p', 'sub', '');
+  go.addEventListener('click', async () => {
+    go.disabled = true;
+    try {
+      const w = Math.min(8192, Math.max(64, Math.round(+$('#expw').value) || 1920));
+      const h = Math.round(w / aspectOf());
+      const fmt = $('#expfmt').value, ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[fmt];
+      const fullTrans = $('#exptrans').checked && fmt !== 'image/jpeg';
+      // layers need an alpha channel: PNG/WebP only
+      const mime = fmt === 'image/jpeg' ? 'image/png' : fmt, lext = mime === 'image/webp' ? 'webp' : 'png';
+      const res = await stage.exportBatch(w, h, { cut: B.cut, models: B.models, full: B.full, fullTrans, mime, onProgress: (i, n) => { msg.textContent = `Rendering ${i}/${n}…`; } });
+      const files = [];
+      for (const r of res) files.push({ name: `${r.name}.${r.name === 'full' ? ext : lext}`.replace('full.jpg', 'full.png'), data: new Uint8Array(await r.blob.arrayBuffer()) });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(makeZip(files));
+      a.download = `mccandy-batch-${w}x${h}-${Date.now()}.zip`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      msg.textContent = `Done: ${files.length} images${fmt === 'image/jpeg' ? ' (layers saved as PNG for transparency)' : ''}.`;
+    } catch (e) { msg.textContent = `Failed: ${e.message}`; }
+    finally { go.disabled = false; redraw(); }
+  });
+  b.append(go, msg);
 })();
 
 /* ---------------- tabs, aspect, export ---------------- */

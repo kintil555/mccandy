@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/OrbitControls.js';
 import { TransformControls } from 'three/addons/TransformControls.js';
-import { Player, POSES, normaliseSkin, detectSlim, makeDefaultSkin } from './player.js';
+import { Player, PART_IDS, POSES, normaliseSkin, detectSlim, makeDefaultSkin } from './player.js';
 import { MAXL, LIT_VERT, LIT_FRAG, ID_VERT, ID_FRAG, FLOOR_FRAG, FINAL_VERT, FINAL_FRAG, BLUR_FRAG } from './shaders.js';
 
 const TARGET = new THREE.Vector3(0, 1, 0);
@@ -692,7 +692,7 @@ export class Stage {
     this.floorU.uGridOn.value = gridOn ? 1 : 0;
     const fc = new THREE.Color(S.shadow.color);
     this.floorU.uFloorColor.value.set(fc.r, fc.g, fc.b);
-    this.floor.visible = S.shadow.floor || gridOn;
+    this.floor.visible = !this._noFloor && (S.shadow.floor || gridOn);
     this.player.root.visible = !S.model.hidePlayer;
     this.player.setSlim(S.model.slim);
     this.player.applyPose(S.pose, S.model, S.offs);
@@ -795,6 +795,21 @@ export class Stage {
         U.uShadowOn.value = 0;
       }
 
+      // batch: layer-id pass (every mesh carries its layer id) read back to the CPU
+      if (this._grab) {
+        const all = this.allMeshes();
+        all.forEach((m) => { const u = m.userData.idMat.uniforms.uId; m.userData._oid = u.value; u.value = m.userData.lid || 0; m.material = m.userData.idMat; });
+        cam.layers.mask = 0b011;
+        r.setRenderTarget(this.rtId);
+        r.clear();
+        r.render(scene, cam);
+        all.forEach((m) => { m.userData.idMat.uniforms.uId.value = m.userData._oid; m.material = m.userData.litMat; });
+        const { w, h } = this.size, buf = new Uint16Array(w * h * 4), ids = new Uint8Array(w * h);
+        r.readRenderTargetPixels(this.rtId, 0, 0, w, h, buf);
+        for (let y = 0; y < h; y++) { const sy = (h - 1 - y) * w; for (let x = 0; x < w; x++) ids[y * w + x] = Math.round(THREE.DataUtils.fromHalfFloat(buf[(sy + x) * 4])); }
+        this._ids = ids;
+      }
+
       // 2) part-id + depth pass (line highlights)
       if (S.line.on) {
         this.allMeshes().forEach((m) => { m.material = m.userData.idMat; });
@@ -866,6 +881,57 @@ export class Stage {
       this._expTrans = false;
       this.setSize(prev.w, prev.h);
     }
+  }
+
+  /**
+   * Render each body part (and added model) on its own, same camera/size, so the layers line up in one frame.
+   * cut=true : one full render, every layer keeps only the pixels that are actually visible in it
+   *            (hidden parts are cut away, a part poking out through another is kept where it shows).
+   * cut=false: each part rendered alone, nothing cut.
+   * @returns {Promise<{name:string, blob:Blob}[]>}
+   */
+  async exportBatch(W, H, { cut = true, models = true, full = true, fullTrans = false, mime = 'image/png', onProgress } = {}) {
+    const max = this.renderer.capabilities.maxTextureSize;
+    W = Math.min(W, max); H = Math.min(H, max);
+    const prev = { ...this.size }, S = this.S;
+    const layers = [];
+    if (!S.model.hidePlayer) Object.keys(PART_IDS).forEach((n) => layers.push({ name: n, lid: PART_IDS[n], meshes: this.player.meshes.filter((m) => m.userData.pid === n) }));
+    if (models) this.extras.forEach((g, i) => layers.push({ name: `model${i + 1}_${String(g.userData.name).replace(/\.bbmodel$/i, '').replace(/[^\p{L}\p{N}._-]+/gu, '_')}`, lid: 10 + i, meshes: g.userData.meshes }));
+    layers.forEach((l) => l.meshes.forEach((m) => { m.userData.lid = l.lid; }));
+    const all = this.allMeshes(), out = [];
+    const c2 = document.createElement('canvas'); c2.width = W; c2.height = H;
+    const ctx = c2.getContext('2d', { willReadFrequently: true });
+    const toBlob = () => new Promise((res) => c2.toBlob(res, mime, 0.95));
+    const shot = (trans) => { this._expTrans = trans; this.dirty = false; this.render(); ctx.clearRect(0, 0, W, H); ctx.drawImage(this.canvas, 0, 0); };
+    this._exp = true;
+    try {
+      this.setSize(W, H);
+      let step = 0; const total = layers.length + (full ? 1 : 0);
+      if (full) { shot(fullTrans); out.push({ name: 'full', blob: await toBlob() }); onProgress && onProgress(++step, total); }
+      this._noFloor = true;
+      if (cut) {
+        this._grab = true; shot(true); this._grab = false;
+        const img = ctx.getImageData(0, 0, W, H), ids = this._ids, src = img.data.slice();
+        for (const l of layers) {
+          const d = img.data;
+          for (let i = 0, n = W * H; i < n; i++) { const k = i * 4; if (ids[i] === l.lid) { d[k] = src[k]; d[k + 1] = src[k + 1]; d[k + 2] = src[k + 2]; d[k + 3] = src[k + 3]; } else d[k + 3] = 0; }
+          ctx.putImageData(img, 0, 0);
+          out.push({ name: l.name, blob: await toBlob() }); onProgress && onProgress(++step, total);
+        }
+      } else {
+        for (const l of layers) {
+          all.forEach((m) => { m.visible = l.meshes.includes(m); });
+          shot(true);
+          out.push({ name: l.name, blob: await toBlob() }); onProgress && onProgress(++step, total);
+        }
+      }
+    } finally {
+      all.forEach((m) => { m.visible = true; });
+      this._noFloor = false;
+      this._exp = false; this._expTrans = false; this._grab = false;
+      this.setSize(prev.w, prev.h);
+    }
+    return out;
   }
 
   presetPose(name) { return JSON.parse(JSON.stringify(POSES[name])); }

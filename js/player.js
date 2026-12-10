@@ -220,6 +220,7 @@ export class Player {
         mesh.layers.set(overlay ? 1 : 0);
         mesh.frustumCulled = false;
         mesh.userData.litMat = mesh.material;
+        mesh.userData.pid = name;
         mesh.userData.idMat = this.idMatFactory(overlay, id);
         g.add(mesh);
         this.meshes.push(mesh);

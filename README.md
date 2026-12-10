@@ -21,6 +21,10 @@ Model tab > "Add .bbmodel…" or drop the file on the viewport. Multiple models 
 ## Duplicate (done)
 Select a light or an added .bbmodel, then Ctrl+D, the viewport Duplicate button, or the copy icon in the list. Del removes it. Copies are offset 0.6 and keep pose/transform; max 6 lights.
 
+## Reference image + Batch (done)
+- Model tab > Reference image: load / Shift+drop / Ctrl+V, opacity, scale, move, rotate, flip. Preview only, never exported.
+- Batch tab: each body part (and added model) rendered on its own transparent layer in the same frame, exported as a ZIP (+ full frame). "Cut hidden parts" keeps only the pixels visible in the final render: covered areas are cut, a part sticking out through another is kept where it shows. Off = each part whole and alone.
+
 ## Next
 Blockbench-style model editing/import, bloom, presets save/load, skin by username, more passes.
 
