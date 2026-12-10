@@ -3,6 +3,7 @@ import { POSES, makeDefaultSkin } from './player.js';
 import { MAXL } from './shaders.js';
 import { loadBbmodelFile, parseBbmodel } from './bbmodel.js';
 import { makeZip } from './zip.js';
+import { idbGet, idbSet, writeProject, pickProject, baseName } from './project.js';
 import { DEFAULT_PRESET } from './default-preset.js';
 
 /* ---------------- state ---------------- */
@@ -85,6 +86,8 @@ const ICON = {
 const regs = [];   // static controls
 let lregs = [];    // light-card controls (rebuilt)
 const objRegs = [];  // selected-object controls (rebuilt)
+let skinRev = 0;     // bumped when the skin image changes (autosave change detection)
+let batchIO;         // batch tab settings, set by buildBatch
 let paintObjects = () => {};
 const refreshAll = () => { regs.forEach((f) => f()); lregs.forEach((f) => f()); objRegs.forEach((f) => f()); };
 
@@ -168,6 +171,7 @@ const page = (n) => $(`.page[data-page="${n}"]`);
     const img = new Image();
     img.onload = () => {
       S.model.slim = stage.setSkinImage(img);
+      skinRev++;
       URL.revokeObjectURL(url);
       refreshAll(); redraw();
     };
@@ -258,12 +262,12 @@ const page = (n) => $(`.page[data-page="${n}"]`);
   };
   bbFile.addEventListener('change', () => { loadBb([...bbFile.files]); bbFile.value = ''; });
 
-  reset.addEventListener('click', () => { S.model.slim = stage.setSkinImage(makeDefaultSkin()); refreshAll(); redraw(); });
+  reset.addEventListener('click', () => { S.model.slim = stage.setSkinImage(makeDefaultSkin()); skinRev++; refreshAll(); redraw(); });
 
   const st = $('#stage');
   ['dragenter', 'dragover'].forEach((ev) => st.addEventListener(ev, (e) => { e.preventDefault(); st.classList.add('drop'); }));
   ['dragleave', 'drop'].forEach((ev) => st.addEventListener(ev, (e) => { e.preventDefault(); st.classList.remove('drop'); }));
-  st.addEventListener('drop', (e) => { const fs = [...e.dataTransfer.files]; if (e.shiftKey && fs[0] && fs[0].type.startsWith('image/')) { setRef(fs[0]); return; } const bbs = fs.filter((f) => /\.bbmodel$/i.test(f.name)); if (bbs.length) loadBb(bbs); else loadFile(fs[0]); });
+  st.addEventListener('drop', (e) => { const fs = [...e.dataTransfer.files]; if (fs[0] && /\.mccandy$/i.test(fs[0].name)) { openFile(fs[0]); return; } if (e.shiftKey && fs[0] && fs[0].type.startsWith('image/')) { setRef(fs[0]); return; } const bbs = fs.filter((f) => /\.bbmodel$/i.test(f.name)); if (bbs.length) loadBb(bbs); else loadFile(fs[0]); });
 
   const po = section(p, 'Pose', true);
   const pb = el('div', 'btns');
@@ -538,6 +542,7 @@ stage.onFrame = (ls) => { lastScreen = ls; paintHandles(); };
 const REF = { on: true, opacity: 1, scale: 1, x: 0, y: 0, rot: 0, flip: false, front: false, inExport: true };
 const refEl = $('#ref');
 let refUrl = null;
+let refData = null, refRev = 0;   // data URL stored in projects
 function paintRef() {
   refEl.hidden = !(refUrl && REF.on);
   refEl.style.opacity = REF.opacity;
@@ -551,6 +556,9 @@ function setRef(file) {
   if (refUrl) URL.revokeObjectURL(refUrl);
   refUrl = URL.createObjectURL(file);
   refEl.src = refUrl; REF.on = true;
+  const url = refUrl, fr = new FileReader();
+  fr.onload = () => { if (url === refUrl) { refData = fr.result; refRev++; } };
+  fr.readAsDataURL(file);
   paintRef(); refreshAll();
 }
 (function buildRef() {
@@ -562,7 +570,7 @@ function setRef(file) {
   inp.addEventListener('change', () => { setRef(inp.files[0]); inp.value = ''; });
   up.append(inp);
   const clr = el('button', 'btn small', 'Remove');
-  clr.addEventListener('click', () => { if (refUrl) URL.revokeObjectURL(refUrl); refUrl = null; refEl.removeAttribute('src'); paintRef(); });
+  clr.addEventListener('click', () => { if (refUrl) URL.revokeObjectURL(refUrl); refUrl = null; refData = null; refRev++; refEl.removeAttribute('src'); paintRef(); });
   const row = el('div', 'btns'); row.append(up, clr); b.append(row);
   slider(b, 'Scale', REF, 'scale', 0.1, 4, 0.01, regs, paintRef);
   slider(b, 'Move X %', REF, 'x', -100, 100, 0.5, regs, paintRef);
@@ -622,6 +630,15 @@ window.addEventListener('paste', (e) => {
     });
   };
   rows();
+  batchIO = {
+    get: () => ({ options: { ...B }, layers: JSON.parse(JSON.stringify(SEL)) }),
+    set: (d) => {
+      Object.assign(B, { full: true, one: false }, d && d.options);
+      Object.keys(SEL).forEach((k) => delete SEL[k]);
+      Object.entries((d && d.layers) || {}).forEach(([k, v]) => Object.assign(pick(k), v));
+      rows();
+    },
+  };
   const bulkBar = (title, items) => {
     const bar = el('div', 'bulk');
     const btns = el('div', 'btns');
@@ -885,12 +902,12 @@ const copyName = (n) => {
   return name;
 };
 const clampTo = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-const note = (msg) => {
+const note = (msg, ok = false) => {
   const h = $('.hint');
   if (!h.dataset.txt) h.dataset.txt = h.textContent;
-  h.textContent = msg; h.classList.add('warn');
+  h.textContent = msg; h.classList.toggle('ok', ok); h.classList.toggle('warn', !ok);
   clearTimeout(note.t);
-  note.t = setTimeout(() => { h.textContent = h.dataset.txt; h.classList.remove('warn'); }, 2600);
+  note.t = setTimeout(() => { h.textContent = h.dataset.txt; h.classList.remove('warn', 'ok'); }, 2600);
 };
 
 function duplicateLight(l) {
@@ -993,3 +1010,177 @@ refreshAll();
 fit();
 applyPreset(DEFAULT_PRESET);
 
+/* ---------------- PROJECT: save / open / autosave (Blockbench-style) ---------------- */
+
+const AUTOSAVE = 'autosave';
+const PROJ = { name: 'untitled', handle: null, saved: '', auto: '', busy: true, blank: null };
+
+const xyz = (v) => [v.x, v.y, v.z];
+
+/** full=true: everything needed to reopen. full=false: cheap fingerprint (heavy assets replaced by revisions). */
+function snapshot(full = true) {
+  return {
+    app: 'mccandy', version: 1,
+    state: clone(S),
+    skin: full ? stage.skinTex.image.toDataURL('image/png') : skinRev,
+    objects: stage.extras.map((g) => ({
+      name: g.userData.name,
+      src: full ? g.userData.src : g.uuid,
+      position: xyz(g.position), rotation: xyz(g.rotation), scale: g.scale.x,
+      bones: g.userData.bones.map((b) => ({ rotation: xyz(b.grp.rotation), position: xyz(b.grp.position) })),
+    })),
+    image: { settings: { ...REF }, data: full ? refData : refRev },
+    output: { width: $('#expw').value, format: $('#expfmt').value, transparent: $('#exptrans').checked },
+    batch: batchIO.get(),
+  };
+}
+const fingerprint = () => JSON.stringify(snapshot(false), (k, v) => (typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : v));
+
+const loadImg = (src) => new Promise((res, rej) => {
+  const img = new Image();
+  img.onload = () => res(img);
+  img.onerror = () => rej(new Error('broken image in project'));
+  img.src = src;
+});
+
+/** Replace the whole scene. Everything is decoded first, so a broken file leaves the current scene untouched. */
+async function applyProject(d) {
+  if (!d || d.app !== 'mccandy' || !d.state) throw new Error('not a mccandy project');
+  const skin = d.skin ? await loadImg(d.skin) : makeDefaultSkin();
+  const objects = [];
+  for (const o of d.objects || []) {
+    if (!o.src) continue;
+    const parsed = await parseBbmodel(structuredClone(o.src));
+    parsed.src = o.src;
+    objects.push([o, parsed]);
+  }
+  const image = d.image && d.image.data ? await (await fetch(d.image.data)).blob() : null;
+
+  selectObj(null);
+  [...stage.extras].forEach((g) => stage.removeExtra(g));
+  stage.setSkinImage(skin); skinRev++;
+  S.model.hidePlayer = false;
+  applyPreset(d.state);
+  objects.forEach(([o, parsed]) => {
+    const { obj } = stage.addBbmodel(parsed, o.name);
+    obj.position.set(...o.position); obj.rotation.set(...o.rotation); obj.scale.setScalar(o.scale);
+    (o.bones || []).forEach((b, i) => {
+      const t = obj.userData.bones[i];
+      if (t) { t.grp.rotation.set(...b.rotation); t.grp.position.set(...b.position); }
+    });
+  });
+
+  if (refUrl) URL.revokeObjectURL(refUrl);
+  refUrl = image ? URL.createObjectURL(image) : null;
+  refData = image ? d.image.data : null; refRev++;
+  Object.assign(REF, { on: true, opacity: 1, scale: 1, x: 0, y: 0, rot: 0, flip: false, front: false, inExport: true }, d.image && d.image.settings);
+  if (refUrl) { refEl.src = refUrl; await refEl.decode().catch(() => {}); } else refEl.removeAttribute('src');
+
+  const out = d.output || {};
+  $('#expw').value = out.width || 1920;
+  $('#expfmt').value = out.format || 'image/png';
+  $('#exptrans').checked = !!out.transparent;
+  batchIO.set(d.batch);
+  paintRef(); paintObjects(); refreshAll(); syncTools(); fit(); redraw();
+}
+
+function paintProjectName() {
+  const dirty = fingerprint() !== PROJ.saved;
+  const b = $('#projName');
+  b.textContent = PROJ.name;
+  b.classList.toggle('dirty', dirty);
+  document.title = `${dirty ? '● ' : ''}${PROJ.name} — mccandy`;
+  return dirty;
+}
+
+let autoWarned = false;
+async function autosave() {
+  if (PROJ.busy) return;
+  const dirty = paintProjectName();
+  const fp = fingerprint();
+  const key = `${PROJ.name}|${dirty}|${fp}`;
+  if (key === PROJ.auto) return;
+  PROJ.auto = key;
+  try {
+    await idbSet(AUTOSAVE, { name: PROJ.name, handle: PROJ.handle, dirty, project: snapshot() });
+  } catch (e) {
+    PROJ.auto = '';
+    if (!autoWarned) { autoWarned = true; note(`Autosave failed: ${e.message}`); }
+  }
+}
+
+async function save(saveAs = false) {
+  if (PROJ.busy) return;
+  try {
+    const fp = fingerprint();
+    const res = await writeProject(JSON.stringify(snapshot()), { name: PROJ.name, handle: PROJ.handle, saveAs });
+    if (!res) return;
+    PROJ.name = res.name; PROJ.handle = res.handle; PROJ.saved = fp;
+    note(`Saved ${res.name}.mccandy`, true);
+    await autosave();
+  } catch (e) { note(`Save failed: ${e.message}`); }
+}
+
+const mayDiscard = () => !paintProjectName() || window.confirm('Discard unsaved changes in this project?');
+
+async function replaceProject(data, name, handle) {
+  PROJ.busy = true;
+  try {
+    await applyProject(data);
+    PROJ.name = name; PROJ.handle = handle; PROJ.saved = fingerprint();
+  } finally { PROJ.busy = false; }
+  await autosave();
+}
+
+async function openFile(file, handle = null) {
+  if (PROJ.busy || !mayDiscard()) return;
+  try { await replaceProject(JSON.parse(await file.text()), baseName(file.name), handle); }
+  catch (e) { note(`Could not open ${file.name}: ${e.message}`); }
+}
+async function openDialog() {
+  try {
+    const res = await pickProject($('#projFile'));
+    if (res) await openFile(res.file, res.handle);
+  } catch (e) { note(`Open failed: ${e.message}`); }
+}
+async function newProject() {
+  if (PROJ.busy || !mayDiscard()) return;
+  await replaceProject(PROJ.blank, 'untitled', null);
+}
+
+const fileMenu = $('#filemenu');
+const menu = { projNew: newProject, projOpen: openDialog, projSave: () => save(), projSaveAs: () => save(true) };
+Object.entries(menu).forEach(([id, fn]) => $(`#${id}`).addEventListener('click', fn));
+$('#projName').addEventListener('click', () => save());
+fileMenu.addEventListener('click', (e) => { if (e.target.closest('.drop-list button')) fileMenu.open = false; });
+document.addEventListener('pointerdown', (e) => { if (!fileMenu.contains(e.target)) fileMenu.open = false; });
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') fileMenu.open = false;
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === 's') { e.preventDefault(); save(e.shiftKey); }
+  else if (k === 'o') { e.preventDefault(); openDialog(); }
+});
+
+(async function initProject() {
+  PROJ.blank = snapshot();
+  PROJ.saved = fingerprint();
+  try {
+    const rec = await idbGet(AUTOSAVE);
+    if (rec && rec.project) {
+      try {
+        await applyProject(rec.project);
+        PROJ.name = rec.name; PROJ.handle = rec.handle || null;
+        PROJ.saved = rec.dirty ? '' : fingerprint();
+        note(`Restored ${rec.name} from autosave`, true);
+      } catch (e) {
+        await idbSet(`${AUTOSAVE}-broken`, rec);   // keep it instead of overwriting
+        note(`Autosave could not be restored: ${e.message}`);
+      }
+    }
+  } catch (e) { note(`Autosave unavailable: ${e.message}`); }
+  PROJ.busy = false;
+  paintProjectName();
+  setInterval(autosave, 1500);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) autosave(); });
+})();

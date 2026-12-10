@@ -13,8 +13,20 @@
 <body>
 <header class="menubar">
   <div class="brand"><span class="dot"></span>mccandy</div>
-  <button id="loadPreset" class="menu">Load preset</button>
-  <button id="savePreset" class="menu">Save preset</button>
+  <details class="filemenu" id="filemenu">
+    <summary class="menu">File</summary>
+    <div class="drop-list">
+      <button id="projNew">New project</button>
+      <button id="projOpen">Open project…<kbd>Ctrl+O</kbd></button>
+      <button id="projSave">Save<kbd>Ctrl+S</kbd></button>
+      <button id="projSaveAs">Save as…<kbd>Ctrl+Shift+S</kbd></button>
+      <hr>
+      <button id="loadPreset">Load preset…</button>
+      <button id="savePreset">Save preset</button>
+    </div>
+  </details>
+  <button id="projName" class="menu projname" title="Save (Ctrl+S)">untitled</button>
+  <input type="file" id="projFile" accept=".mccandy,application/json" hidden>
   <input type="file" id="presetFile" accept="application/json" hidden>
   <nav class="modes" id="tabs">
     <button data-tab="model" class="on">Model</button>

@@ -31,6 +31,9 @@ Each batch row has **Part** (cut/whole), **Lines** (in part / separate / none) a
 ## UI
 Blockbench-style layout: menu bar with mode tabs, toolbar, outliner, viewport, side panel, status bar.
 
+## Projects: save and autosave (done)
+File menu: New, Open (Ctrl+O), Save (Ctrl+S), Save as (Ctrl+Shift+S). A `.mccandy` file holds the whole scene: look, pose, lights, camera, skin, .bbmodel objects, background image, output and batch settings. The scene is autosaved in the browser (IndexedDB) and restored on the next visit; a dot next to the name means the file on disk is out of date. Chrome/Edge overwrite the same file; Firefox, Safari and Brave (by default) download a new copy.
+
 ## Next
 Blockbench-style model editing/import, bloom, presets save/load, skin by username, more passes.
 
