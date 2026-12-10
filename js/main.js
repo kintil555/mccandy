@@ -833,7 +833,7 @@ function paintOutliner() {
     const row = el('div', 'onode' + (on ? ' on' : ''));
     const name = el('button', 'oname');
     name.style.paddingLeft = `${10 + depth * 14}px`;
-    const icon = el('span', 'oicon' + (color ? ' light' : ''));
+    const icon = el('span', 'oicon' + (color ? ' round' : ''));
     if (color) icon.style.background = color;
     name.append(icon, el('span', null, label));
     name.addEventListener('click', click);

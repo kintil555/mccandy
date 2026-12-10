@@ -59,8 +59,8 @@ button { cursor: pointer; }
 .vsep { width: 1px; height: 20px; background: var(--selected); margin: 0 4px; }
 .vt svg, .btn svg, .oicon svg { flex: none; display: block; }
 .export-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-left: auto; }
-.sel { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
-.sel.chk { cursor: pointer; }
+label.sel { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+label.sel.chk { cursor: pointer; }
 
 /* controls */
 select, .in { background: var(--back); border: 1px solid var(--dark); padding: 3px 6px; color: var(--text); font-variant-numeric: tabular-nums; }
@@ -126,7 +126,7 @@ input[type=range]:hover::-moz-range-thumb { background: var(--accent); }
 .oname { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 100%; background: none; border: 0; text-align: left; font-size: 12px; }
 .oname span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .oicon { width: 10px; height: 10px; flex: none; border: 1px solid var(--muted); }
-.oicon.light { border-radius: 50%; border-color: rgba(255,255,255,.5); }
+.oicon.round { border-radius: 50%; border-color: rgba(255,255,255,.5); }
 .otoggle { background: none; border: 0; padding: 0 4px; font-size: 11px; color: var(--muted); }
 .otoggle:hover { color: var(--light); }
 
