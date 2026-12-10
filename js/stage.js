@@ -885,18 +885,21 @@ export class Stage {
 
   /**
    * Render each body part (and added model) on its own, same camera/size, so the layers line up in one frame.
+   * per layer (pick(key) -> {on, cut}):
    * cut=true : one full render, every layer keeps only the pixels that are actually visible in it
    *            (hidden parts are cut away, a part poking out through another is kept where it shows).
    * cut=false: each part rendered alone, nothing cut.
    * @returns {Promise<{name:string, blob:Blob}[]>}
    */
-  async exportBatch(W, H, { cut = true, models = true, full = true, fullTrans = false, mime = 'image/png', onProgress } = {}) {
+  async exportBatch(W, H, { pick = () => ({ on: true, cut: true }), models = true, full = true, fullTrans = false, mime = 'image/png', onProgress } = {}) {
     const max = this.renderer.capabilities.maxTextureSize;
     W = Math.min(W, max); H = Math.min(H, max);
     const prev = { ...this.size }, S = this.S;
     const layers = [];
-    if (!S.model.hidePlayer) Object.keys(PART_IDS).forEach((n) => layers.push({ name: n, lid: PART_IDS[n], meshes: this.player.meshes.filter((m) => m.userData.pid === n) }));
-    if (models) this.extras.forEach((g, i) => layers.push({ name: `model${i + 1}_${String(g.userData.name).replace(/\.bbmodel$/i, '').replace(/[^\p{L}\p{N}._-]+/gu, '_')}`, lid: 10 + i, meshes: g.userData.meshes }));
+    if (!S.model.hidePlayer) Object.keys(PART_IDS).forEach((n) => layers.push({ key: n, name: n, lid: PART_IDS[n], meshes: this.player.meshes.filter((m) => m.userData.pid === n) }));
+    if (models) this.extras.forEach((g, i) => layers.push({ key: `m${i}`, name: `model${i + 1}_${String(g.userData.name).replace(/\.bbmodel$/i, '').replace(/[^\p{L}\p{N}._-]+/gu, '_')}`, lid: 10 + i, meshes: g.userData.meshes }));
+    layers.forEach((l) => { const o = pick(l.key) || {}; l.on = o.on !== false; l.cut = o.cut !== false; });
+    layers.splice(0, layers.length, ...layers.filter((l) => l.on));
     layers.forEach((l) => l.meshes.forEach((m) => { m.userData.lid = l.lid; }));
     const all = this.allMeshes(), out = [];
     const c2 = document.createElement('canvas'); c2.width = W; c2.height = H;
@@ -909,17 +912,19 @@ export class Stage {
       let step = 0; const total = layers.length + (full ? 1 : 0);
       if (full) { shot(fullTrans); out.push({ name: 'full', blob: await toBlob() }); onProgress && onProgress(++step, total); }
       this._noFloor = true;
-      if (cut) {
+      const cutL = layers.filter((l) => l.cut), wholeL = layers.filter((l) => !l.cut);
+      if (cutL.length) {
         this._grab = true; shot(true); this._grab = false;
         const img = ctx.getImageData(0, 0, W, H), ids = this._ids, src = img.data.slice();
-        for (const l of layers) {
+        for (const l of cutL) {
           const d = img.data;
           for (let i = 0, n = W * H; i < n; i++) { const k = i * 4; if (ids[i] === l.lid) { d[k] = src[k]; d[k + 1] = src[k + 1]; d[k + 2] = src[k + 2]; d[k + 3] = src[k + 3]; } else d[k + 3] = 0; }
           ctx.putImageData(img, 0, 0);
           out.push({ name: l.name, blob: await toBlob() }); onProgress && onProgress(++step, total);
         }
-      } else {
-        for (const l of layers) {
+      }
+      {
+        for (const l of wholeL) {
           all.forEach((m) => { m.visible = l.meshes.includes(m); });
           shot(true);
           out.push({ name: l.name, blob: await toBlob() }); onProgress && onProgress(++step, total);

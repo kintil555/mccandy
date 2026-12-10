@@ -580,13 +580,40 @@ window.addEventListener('paste', (e) => {
 
 (function buildBatch() {
   const p = page('batch');
-  const B = { cut: true, models: true, full: true };
+  const B = { models: true, full: true };
+  const SEL = {};   // key -> {on, cut}
+  const pick = (k) => SEL[k] || (SEL[k] = { on: true, cut: true });
+  const NAMES = { head: 'Head', body: 'Body', armR: 'Right arm', armL: 'Left arm', legR: 'Right leg', legL: 'Left leg' };
   const b = section(p, 'Render parts one by one', true);
-  b.append(el('p', 'sub', 'Every body part is rendered on its own transparent layer, same camera, size and frame, so the layers stack back exactly. Output is a ZIP of images. Size, aspect and format come from the top bar.'));
-  check(b, 'Cut hidden parts (keep only what is visible)', B, 'cut');
-  b.append(el('p', 'sub', 'On: pixels covered by another part are cut away; a part poking out through the body is kept where it shows. Off: each part is rendered whole and alone.'));
-  check(b, 'Include added models', B, 'models');
+  b.append(el('p', 'sub', 'Every selected part is rendered on its own transparent layer, same camera, size and frame, so the layers stack back exactly. Output is a ZIP. Size, aspect and format come from the top bar.'));
+  const list = el('div', 'layers');
+  const rows = () => {
+    list.replaceChildren();
+    const keys = [...Object.keys(NAMES).map((k) => [k, NAMES[k]]), ...stage.extras.map((g, i) => [`m${i}`, g.userData.name])];
+    keys.forEach(([k, label]) => {
+      const o = pick(k), row = el('div', 'layer');
+      const cb = el('input'); cb.type = 'checkbox'; cb.checked = o.on; cb.setAttribute('aria-label', `Render ${label}`);
+      const nm = el('span', 'lname', label);
+      const sel = el('select'); sel.setAttribute('aria-label', `${label} mode`);
+      sel.innerHTML = '<option value="cut">Cut hidden</option><option value="whole">Whole</option>';
+      sel.value = o.cut ? 'cut' : 'whole'; sel.disabled = !o.on;
+      cb.addEventListener('change', () => { o.on = cb.checked; sel.disabled = !o.on; });
+      sel.addEventListener('change', () => { o.cut = sel.value === 'cut'; });
+      row.append(cb, nm, sel); list.append(row);
+    });
+  };
+  rows();
+  const bulk = el('div', 'btns');
+  const mk = (label, fn) => { const x = el('button', 'btn small', label); x.addEventListener('click', () => { fn(); rows(); }); bulk.append(x); };
+  const all = () => [...Object.keys(NAMES), ...stage.extras.map((_, i) => `m${i}`)];
+  mk('All cut', () => all().forEach((k) => { pick(k).cut = true; }));
+  mk('All whole', () => all().forEach((k) => { pick(k).cut = false; }));
+  mk('Select all', () => all().forEach((k) => { pick(k).on = true; }));
+  mk('None', () => all().forEach((k) => { pick(k).on = false; }));
+  b.append(bulk, list);
+  b.append(el('p', 'sub', 'Cut hidden: pixels covered by another part are cut away, and a part poking out through another stays where it shows. Whole: the part is rendered complete and alone.'));
   check(b, 'Include full frame', B, 'full');
+  $('#tabs').addEventListener('click', (e) => { if (e.target.dataset.tab === 'batch') rows(); });
   const go = el('button', 'btn primary', 'Render batch (ZIP)');
   const msg = el('p', 'sub', '');
   go.addEventListener('click', async () => {
@@ -598,15 +625,16 @@ window.addEventListener('paste', (e) => {
       const fullTrans = $('#exptrans').checked && fmt !== 'image/jpeg';
       // layers need an alpha channel: PNG/WebP only
       const mime = fmt === 'image/jpeg' ? 'image/png' : fmt, lext = mime === 'image/webp' ? 'webp' : 'png';
-      const res = await stage.exportBatch(w, h, { cut: B.cut, models: B.models, full: B.full, fullTrans, mime, onProgress: (i, n) => { msg.textContent = `Rendering ${i}/${n}…`; } });
+      const res = await stage.exportBatch(w, h, { pick, models: true, full: B.full, fullTrans, mime, onProgress: (i, n) => { msg.textContent = `Rendering ${i}/${n}…`; } });
+      if (!res.length) { msg.textContent = 'Nothing selected.'; return; }
       const files = [];
-      for (const r of res) files.push({ name: `${r.name}.${r.name === 'full' ? ext : lext}`.replace('full.jpg', 'full.png'), data: new Uint8Array(await r.blob.arrayBuffer()) });
+      for (const r of res) files.push({ name: `${r.name}.${r.name === 'full' ? ext : lext}`, data: new Uint8Array(await r.blob.arrayBuffer()) });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(makeZip(files));
       a.download = `mccandy-batch-${w}x${h}-${Date.now()}.zip`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-      msg.textContent = `Done: ${files.length} images${fmt === 'image/jpeg' ? ' (layers saved as PNG for transparency)' : ''}.`;
+      msg.textContent = `Done: ${files.length} images.`;
     } catch (e) { msg.textContent = `Failed: ${e.message}`; }
     finally { go.disabled = false; redraw(); }
   });

@@ -23,7 +23,7 @@ Select a light or an added .bbmodel, then Ctrl+D, the viewport Duplicate button,
 
 ## Reference image + Batch (done)
 - Model tab > Reference image: load / Shift+drop / Ctrl+V, opacity, scale, move, rotate, flip. Preview only, never exported.
-- Batch tab: each body part (and added model) rendered on its own transparent layer in the same frame, exported as a ZIP (+ full frame). "Cut hidden parts" keeps only the pixels visible in the final render: covered areas are cut, a part sticking out through another is kept where it shows. Off = each part whole and alone.
+- Batch tab: pick which parts (and added models) to render, and per part either "Cut hidden" (keeps only the pixels visible in the final render; a part sticking out through another stays where it shows) or "Whole" (rendered complete and alone). Same frame, transparent layers, ZIP export (+ full frame).
 
 ## Next
 Blockbench-style model editing/import, bloom, presets save/load, skin by username, more passes.

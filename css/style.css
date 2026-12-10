@@ -220,3 +220,8 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--cyan); outline-off
 .ref[hidden] { display: none; }
 .vtools, .handles { z-index: 3; }
 .tabs button { padding-left: 0; padding-right: 0; font-size: 13px; }
+.layers { display: grid; gap: 4px; }
+.layer { display: grid; grid-template-columns: 18px 1fr auto; align-items: center; gap: var(--s2); padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; background: #151821; }
+.layer .lname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.layer select { padding: 3px 6px; font-size: 12px; }
+.layer select:disabled { opacity: .45; }
