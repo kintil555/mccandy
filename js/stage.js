@@ -124,6 +124,9 @@ export class Stage {
       uFloorOpacity: { value: 0.5 },
       uFloorRadius: { value: 6 },
       uShadowOpacityF: { value: 1 },
+      // the floor fades on its own: a short self-shadow fade must not erase the ground shadow
+      uShadowGrad: { value: 0.6 },
+      uShadowFade: { value: 4 },
       uGridOn: { value: 0 },
     };
     this.floor = new THREE.Mesh(
@@ -690,6 +693,8 @@ export class Stage {
     });
 
     const gridOn = S.view.grid && !this._exp;
+    this.floorU.uShadowGrad.value = S.shadow.floorGradient;
+    this.floorU.uShadowFade.value = S.shadow.floorFade;
     this.floorU.uFloorOpacity.value = S.shadow.floor ? S.shadow.floorOpacity : 0;
     this.floorU.uGridOn.value = gridOn ? 1 : 0;
     const fc = new THREE.Color(S.shadow.color);

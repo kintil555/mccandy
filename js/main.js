@@ -25,7 +25,7 @@ const S = {
   glowBg: 0.6,
   bleed: 0,
   smooth: 0,
-  shadow: { opacity: 0.7, gradient: 1, fade: 0.2, soft: 0.45, floor: true, floorOpacity: 0.55, color: '#05050d' },
+  shadow: { opacity: 0.7, gradient: 1, fade: 0.2, soft: 0.45, floor: true, floorOpacity: 0.55, floorGradient: 0.6, floorFade: 4, color: '#05050d' },
   lights: [],
   edges: { on: false, color: '#ffb000', width: 1.4, opacity: 0.9, soft: 0.3, intensity: 1, overlay: false, falloff: 0.85, corner: 0.6, tint: 0.6 },
   line: { on: true, width: 3, opacity: 0.85, color: '#ffffff', tint: 0.35, auto: true, angle: 135, inner: true },
@@ -512,8 +512,10 @@ stage.onFrame = (ls) => { lastScreen = ls; paintHandles(); };
   slider(sh, 'Edge softness', S.shadow, 'soft', 0, 3, 0.01);
   check(sh, 'Floor shadow', S.shadow, 'floor');
   slider(sh, 'Floor opacity', S.shadow, 'floorOpacity', 0, 1, 0.01);
+  slider(sh, 'Floor gradient', S.shadow, 'floorGradient', 0, 1, 0.01);
+  slider(sh, 'Floor fade dist.', S.shadow, 'floorFade', 0.02, 12, 0.01);
   colorPick(sh, 'Floor color', S.shadow, 'color');
-  sh.append(el('p', 'sub', 'Gradient fades the shadow with distance from whatever casts it (smaller Fade distance = shorter, stronger fade). Edge softness blurs the edge more the farther it is from the caster. Pick the shadow caster in the Lights tab.'));
+  sh.append(el('p', 'sub', 'Gradient and Fade distance shape the shadow on the model; the floor has its own two sliders. Gradient fades the shadow with distance from whatever casts it (smaller Fade distance = shorter, stronger fade). Edge softness blurs the edge more the farther it is from the caster. Pick the shadow caster in the Lights tab.'));
 })();
 
 /* ---------------- COLOR page ---------------- */
