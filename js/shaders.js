@@ -76,6 +76,7 @@ uniform float uGlowPower;
 uniform float uRimPower;
 uniform float uViewDep;
 uniform float uBleed;   // back-light bleed (light through the form), 0 = off
+uniform float uSmooth;  // round the box normals towards the edges so faces blend into each other
 uniform float uShadowOpacity;
 uniform int uCount;
 uniform int uShadowIdx;
@@ -95,6 +96,21 @@ void main() {
   vec3 albedo = tex.rgb;
   vec3 N = normalize(vN);
   if (!gl_FrontFacing) N = -N;
+  vec3 Ng = N;   // geometric normal (shadow bias)
+  if (uSmooth > 0.0) {
+    // tilt the normal outwards across each face (centre = flat, edge = towards the neighbour face) so the lit/unlit
+    // transition between two faces is a gradient instead of a hard step. Tangent frame from screen derivatives.
+    vec3 dp1 = dFdx(vWorldPos), dp2 = dFdy(vWorldPos);
+    vec2 du1 = dFdx(vFace), du2 = dFdy(vFace);
+    vec3 dp2p = cross(dp2, Ng), dp1p = cross(Ng, dp1);
+    vec3 T = dp2p * du1.x + dp1p * du2.x;
+    vec3 B = dp2p * du1.y + dp1p * du2.y;
+    float tl = length(T), bl = length(B);
+    if (tl > 1e-12 && bl > 1e-12) {
+      vec2 fc = clamp(vFace, 0.0, 1.0) * 2.0 - 1.0;
+      N = normalize(Ng + uSmooth * (T / tl * fc.x + B / bl * fc.y));
+    }
+  }
   vec3 V = normalize(cameraPosition - vWorldPos);
 
   float al = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
@@ -131,7 +147,7 @@ void main() {
     ndl = mix(ndl, ndl * ndl * (3.0 - 2.0 * ndl), 0.5);
     float lit = 1.0;
     if (haveSh && i == uShadowIdx) {
-      if (sh == 0.0) sh = shadowAmount(vWorldPos, N, raw);
+      if (sh == 0.0) sh = shadowAmount(vWorldPos, Ng, dot(Ng, L));
       lit = 1.0 - uShadowOpacity * sh;
     }
     float lmax = max(uLCol[i].r, max(uLCol[i].g, uLCol[i].b));

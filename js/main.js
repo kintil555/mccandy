@@ -22,6 +22,7 @@ const S = {
   viewDep: 0.6,
   glowBg: 0.6,
   bleed: 0,
+  smooth: 0.5,
   shadow: { opacity: 0.7, gradient: 1, fade: 0.2, soft: 0, floor: true, floorOpacity: 0.55, color: '#05050d' },
   lights: [],
   line: { on: true, width: 3, opacity: 0.85, color: '#ffffff', tint: 0.35, auto: true, angle: 135, inner: true },
@@ -341,6 +342,8 @@ const ambBody = section(lightsPage, 'Ambient & softness', false);
 colorPick(ambBody, 'Ambient color', S.ambient, 'color');
 slider(ambBody, 'Ambient', S.ambient, 'intensity', 0, 2, 0.01);
 slider(ambBody, 'Wrap softness', S, 'wrap', 0, 1, 0.01);
+slider(ambBody, 'Smooth shading', S, 'smooth', 0, 1.5, 0.01);
+ambBody.append(el('p', 'sub', 'Rounds the normals across every box so neighbouring faces blend into each other instead of a hard lit/dark step. 0 = flat faces.'));
 
 function renderLights() {
   lregs = [];
@@ -553,7 +556,7 @@ const presetFile = $('#presetFile');
 $('#loadPreset').addEventListener('click', () => presetFile.click());
 function applyPreset(d) {
   ['view', 'model', 'cam', 'ambient', 'shadow', 'line', 'cc', 'bloom'].forEach((k) => { if (d[k]) Object.assign(S[k], d[k]); });
-  ['wrap', 'glowPower', 'rimPower', 'viewDep', 'glowBg', 'bleed'].forEach((k) => { if (typeof d[k] === 'number') S[k] = d[k]; });
+  ['wrap', 'glowPower', 'rimPower', 'viewDep', 'glowBg', 'bleed', 'smooth'].forEach((k) => { if (typeof d[k] === 'number') S[k] = d[k]; });
   if (d.pose) Object.keys(S.pose).forEach((k) => { if (d.pose[k]) d.pose[k].forEach((v, i) => { S.pose[k][i] = v; }); });
   Object.keys(S.offs).forEach((k) => { const o = d.offs && d.offs[k]; S.offs[k].forEach((_, i) => { S.offs[k][i] = o && typeof o[i] === 'number' ? o[i] : 0; }); });
   if (Array.isArray(d.lights)) {
