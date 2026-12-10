@@ -707,7 +707,7 @@ export class Stage {
     FU.uLineColor.value.copy(srgb(ln.color));
     // background
     const v = S.view;
-    FU.uBgMode.value = this._expTrans ? 0 : { transparent: 0, solid: 1, gradient: 2 }[v.bgMode];
+    FU.uBgMode.value = (this._expTrans || (this.refBehind && !this._exp)) ? 0 : { transparent: 0, solid: 1, gradient: 2 }[v.bgMode];
     FU.uBg1.value.copy(srgb(v.bg1));
     FU.uBg2.value.copy(srgb(v.bg2));
     FU.uBgAngle.value = THREE.MathUtils.degToRad(v.bgAngle);

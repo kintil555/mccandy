@@ -533,13 +533,15 @@ stage.onFrame = (ls) => { lastScreen = ls; paintHandles(); };
 
 /* ---------------- REFERENCE image (preview only, never exported) ---------------- */
 
-const REF = { on: true, opacity: 0.5, scale: 1, x: 0, y: 0, rot: 0, flip: false, front: true };
+const REF = { on: true, opacity: 0.5, scale: 1, x: 0, y: 0, rot: 0, flip: false, front: true, inExport: false };
 const refEl = $('#ref');
 let refUrl = null;
 function paintRef() {
   refEl.hidden = !(refUrl && REF.on);
   refEl.style.opacity = REF.opacity;
   refEl.style.zIndex = REF.front ? 2 : 0;
+  stage.refBehind = !!(refUrl && REF.on && !REF.front);
+  redraw();
   refEl.style.transform = `translate(${REF.x}%, ${REF.y}%) rotate(${REF.rot}deg) scale(${REF.flip ? -REF.scale : REF.scale}, ${REF.scale})`;
 }
 function setRef(file) {
@@ -560,14 +562,15 @@ function setRef(file) {
   clr.addEventListener('click', () => { if (refUrl) URL.revokeObjectURL(refUrl); refUrl = null; refEl.removeAttribute('src'); paintRef(); });
   const row = el('div', 'btns'); row.append(up, clr); b.append(row);
   check(b, 'Show', REF, 'on', regs, paintRef);
-  check(b, 'On top of the model', REF, 'front', regs, paintRef);
+  check(b, 'On top of the model (off = behind, replaces the background in the preview)', REF, 'front', regs, paintRef);
+  check(b, 'Behind only: also use it as the background in PNG export', REF, 'inExport', regs, paintRef);
   check(b, 'Flip horizontally', REF, 'flip', regs, paintRef);
   slider(b, 'Opacity', REF, 'opacity', 0, 1, 0.01, regs, paintRef);
   slider(b, 'Scale', REF, 'scale', 0.1, 4, 0.01, regs, paintRef);
   slider(b, 'Move X %', REF, 'x', -100, 100, 0.5, regs, paintRef);
   slider(b, 'Move Y %', REF, 'y', -100, 100, 0.5, regs, paintRef);
   slider(b, 'Rotate', REF, 'rot', -180, 180, 0.5, regs, paintRef);
-  b.append(el('p', 'sub', 'Preview only, not in the export. Shift+drop an image on the viewport or paste with Ctrl+V. Double-click a slider label to reset it.'));
+  b.append(el('p', 'sub', 'Preview only unless it is behind the model and the export option is on. Shift+drop an image on the viewport or paste with Ctrl+V. Double-click a slider label to reset it.'));
 })();
 window.addEventListener('paste', (e) => {
   const t = e.target;
@@ -708,6 +711,24 @@ presetFile.addEventListener('change', async () => {
   try { applyPreset(JSON.parse(await f.text())); } catch (e) { alert('Invalid preset file'); }
 });
 
+/** draw the reference image (same placement as the preview) under a transparent render */
+async function composeRef(blob, w, h, fmt, keepAlpha) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  if (fmt === 'image/jpeg') { g.fillStyle = '#000'; g.fillRect(0, 0, w, h); }
+  const im = refEl, k = Math.min(w / im.naturalWidth, h / im.naturalHeight), dw = im.naturalWidth * k, dh = im.naturalHeight * k;
+  g.save();
+  g.globalAlpha = REF.opacity;
+  g.translate(w / 2 + (REF.x / 100) * w, h / 2 + (REF.y / 100) * h);
+  g.rotate((REF.rot * Math.PI) / 180);
+  g.scale(REF.flip ? -REF.scale : REF.scale, REF.scale);
+  g.drawImage(im, -dw / 2, -dh / 2, dw, dh);
+  g.restore();
+  const top = await createImageBitmap(blob);
+  g.drawImage(top, 0, 0);
+  return new Promise((res) => c.toBlob(res, fmt, 0.95));
+}
+
 const expBtn = $('#export');
 expBtn.addEventListener('click', async () => {
   expBtn.disabled = true;
@@ -718,7 +739,9 @@ expBtn.addEventListener('click', async () => {
     const h = Math.round(w / aspectOf());
     const fmt = $('#expfmt').value, ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[fmt];
     const trans = $('#exptrans').checked && fmt !== 'image/jpeg';
-    const blob = await stage.exportPNG(w, h, trans, fmt);
+    const withRef = !!(refUrl && REF.on && !REF.front && REF.inExport);
+    let blob = await stage.exportPNG(w, h, trans || withRef, fmt);
+    if (withRef) blob = await composeRef(blob, w, h, fmt, trans);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `mccandy-${w}x${h}${trans || (S.view.bgMode === 'transparent' && fmt !== 'image/jpeg') ? '-alpha' : ''}-${Date.now()}.${ext}`;
