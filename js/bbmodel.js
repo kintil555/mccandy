@@ -266,6 +266,8 @@ export async function parseBbmodel(json) {
 
   if (!items.length) throw new Error('No visible geometry in this .bbmodel');
 
+  adoptFaceParts(root, bones);
+
   // fit: largest side -> 32px (= 2 world units), centred on X/Z, bottom at y = 0, front towards camera
   root.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(root);
@@ -281,6 +283,31 @@ export async function parseBbmodel(json) {
   wrap.updateMatrixWorld(true);
 
   return { root: wrap, items, textures, notes, bones };
+}
+
+/** Some rigs keep eyes etc. outside the Head group. Re-parent root-level parts lying within the head's
+    cubes (1px margin) so they follow the head; world transforms are unchanged. */
+function adoptFaceParts(root, bones) {
+  const head = bones.find((b) => /^head$/i.test(b.name));
+  if (!head) return;
+  root.updateMatrixWorld(true);
+  // head's own cubes only (holder groups without a bone flag)
+  const area = new THREE.Box3();
+  head.grp.children.filter((c) => !c.userData.bone).forEach((c) => area.expandByObject(c));
+  if (area.isEmpty()) return;
+  area.expandByScalar(1);
+  [...root.children].forEach((part) => {
+    for (let n = head.grp; n; n = n.parent) if (n === part) return;
+    const box = new THREE.Box3().setFromObject(part);
+    if (box.isEmpty()) box.expandByPoint(part.getWorldPosition(new THREE.Vector3()));
+    if (!area.containsBox(box)) return;
+    head.grp.attach(part);
+    bones.filter((b) => { for (let n = b.grp; n; n = n.parent) if (n === part) return true; return false; }).forEach((b) => {
+      b.depth += head.depth + 1;
+      b.rest = [b.grp.rotation.x, b.grp.rotation.y, b.grp.rotation.z];
+      b.restPos = b.grp.position.clone();
+    });
+  });
 }
 
 export async function loadBbmodelFile(file) {
